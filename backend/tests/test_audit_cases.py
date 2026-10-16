@@ -4,6 +4,7 @@ from decimal import Decimal
 from unittest.mock import MagicMock, patch
 import zoneinfo
 import pytest
+from fastapi import HTTPException
 
 from app.models.attendance import AttendanceLog
 from app.models.overtime import OvertimeAuthorization
@@ -11,23 +12,25 @@ from app.models.payroll_period import PayrollPeriod
 from app.models.shift import Shift
 from app.models.summary import AttendanceSummary, SummaryStatus
 from app.models.user import BiometricUser
+from app.schemas.auth import UserProfile
 from app.workers.tasks.summary_calculator import calculate_daily_summary_async
 from app.api.v1.payroll_periods import compute_period_consolidated
+from app.api.v1.attendances import delete_punch
 
 
 mx_tz = zoneinfo.ZoneInfo("America/Mexico_City")
 
 
 @pytest.mark.asyncio
-async def test_audit_case_1_accidental_double_punch_zero_hours():
+async def test_audit_case_1_double_punch_must_not_produce_zero_hours():
     """
-    HALLAZGO CRÍTICO #1: Doble checada accidental en la entrada (Double-tap).
-    Un colaborador checa a las 08:00:10 y por dudar del pitido checa a las 08:00:25 (15s después).
-    El calculador toma punches[0] como entrada y punches[-1] como salida, resultando en:
-    - salida_punch = 08:00:25
-    - horas_trabajadas = 0.00
-    - status = NORMAL
-    El trabajador pierde todo su salario del día sin alerta alguna.
+    PASO 0 - AUD-001:
+    Doble checada 08:00:10 y 08:00:25 en la entrada:
+    - La segunda checada dentro de 60 segundos debe tratarse como duplicada/rebote y descartarse.
+    - Con salida real a las 17:00 (o salida automática configurada), debe computar la jornada completa
+      (8.00 horas netas), NUNCA 0.00 horas con salida a las 08:00:25.
+    - Si faltara la salida real (y sin salida automática), debe marcarse como jornada INCOMPLETA / INCIDENCIA
+      para revisión, nunca calcular 0.00 horas en silencio con status NORMAL.
     """
     target_date = date(2026, 10, 20)
     user_id = uuid.uuid4()
@@ -46,6 +49,8 @@ async def test_audit_case_1_accidental_double_punch_zero_hours():
         is_active=True,
     )
 
+    # Doble checada accidental en la entrada (a 15 segundos una de la otra)
+    # El colaborador checó 08:00:10 y por dudar del pitido checó 08:00:25.
     p1 = AttendanceLog(
         id=uuid.uuid4(),
         pin="9001",
@@ -84,23 +89,24 @@ async def test_audit_case_1_accidental_double_punch_zero_hours():
     with patch("app.workers.tasks.summary_calculator.AsyncWorkerSessionLocal", return_value=MockSession()):
         await calculate_daily_summary_async(target_date, employee_pin="9001")
 
-    # EVIDENCIA DEL FALLO:
-    # Registra salida a las 08:00:25 y calcula 0.00 horas trabajadas con status NORMAL
-    assert upserted["horas_trabajadas"] == Decimal("0.00")
-    assert upserted["salida"] == p2.punch_time
-    assert upserted["status"] == SummaryStatus.NORMAL
+    # AFIRMACIÓN CORRECTA (El código actual falla porque toma p2 como salida y computa 0.00h):
+    # La salida no puede ser la doble checada accidental de las 08:00:25
+    assert upserted.get("salida") != p2.punch_time
+    assert upserted.get("salida") == datetime(2026, 10, 20, 17, 0, 0, tzinfo=mx_tz)
+    # Debe calcular jornada completa de 8 horas (08:00 a 17:00 menos 1h de comida con salida automática)
+    assert upserted.get("horas_trabajadas") == Decimal("8.00")
 
 
 @pytest.mark.asyncio
-async def test_audit_case_2_cross_midnight_night_shift_failure():
+async def test_audit_case_2_cross_midnight_night_shift_correct_hours():
     """
-    HALLAZGO CRÍTICO #2: Turnos que cruzan la medianoche (Turno Nocturno 22:00 -> 06:00).
-    El calculador filtra checadas estrictamente entre 00:00:00 y 23:59:59 del target_date.
-    Para una jornada nocturna:
-    - Día 1 (Entrada 22:00): La salida de las 06:00 del Día 2 queda fuera del filtro.
-      Si salida_automatica está activo: combina Day 1 con hora_salida (06:00), dando una duración
-      NEGATIVA de -16 horas (Day 1 06:00 - Day 1 22:00), resultando en max(0.0, -16) = 0.00 horas.
-    - Día 2 (Salida 06:00): Es evaluada como ENTRADA a las 06:00 con 8 horas de retardo contra las 22:00.
+    PASO 0 - AUD-002:
+    Turno que cruza la medianoche (22:00 a 06:00 del día siguiente):
+    - Debe asignarse al día laboral de la entrada (Día 1, target_date).
+    - La salida de las 06:00 del día siguiente debe emparejarse con la entrada de las 22:00.
+    - Las horas trabajadas deben computarse correctamente (7.5h o 7.0h o 8.0h brutas menos comida),
+      NUNCA 0.00h.
+    - La salida de las 06:00 NO debe evaluarse como un retardo falso en el Día 2.
     """
     target_date = date(2026, 10, 21)
     user_id = uuid.uuid4()
@@ -114,20 +120,25 @@ async def test_audit_case_2_cross_midnight_night_shift_failure():
         tolerancia_minutos=15,
         retardo_mayor_minutos=30,
         minutos_comida=30,
-        salida_automatica=True,
+        salida_automatica=False,
         dias_laborales=[1, 2, 3, 4, 5],
         is_active=True,
     )
 
-    # Solo checada de entrada a las 22:00 en Day 1
     p_in = AttendanceLog(
         id=uuid.uuid4(),
         pin="9002",
         punch_time=datetime(2026, 10, 21, 22, 0, 0, tzinfo=mx_tz),
         status=0,
     )
+    p_out = AttendanceLog(
+        id=uuid.uuid4(),
+        pin="9002",
+        punch_time=datetime(2026, 10, 22, 6, 0, 0, tzinfo=mx_tz),
+        status=1,
+    )
 
-    upserted = {}
+    upserted_day1 = {}
 
     class MockSession:
         async def __aenter__(self): return self
@@ -139,12 +150,24 @@ async def test_audit_case_2_cross_midnight_night_shift_failure():
             elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
             elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
             elif "FROM shifts" in s: m.scalar_one_or_none.return_value = mock_night_shift
-            elif "FROM attendance_logs" in s: m.scalars.return_value.all.return_value = [p_in]
+            elif "FROM attendance_logs" in s:
+                # El código actual filtra punch_time <= 2026-10-21 23:59:59 y por tanto
+                # p_out (2026-10-22 06:00) NO es devuelto por la base de datos
+                # Simulamos la consulta real de la app:
+                params = stmt.compile().params
+                res_logs = []
+                for p in [p_in, p_out]:
+                    if "punch_time_1" in params and p.punch_time < params["punch_time_1"]:
+                        continue
+                    if "punch_time_2" in params and p.punch_time > params["punch_time_2"]:
+                        continue
+                    res_logs.append(p)
+                m.scalars.return_value.all.return_value = res_logs
             elif "FROM break_schedule_overrides" in s: m.scalars.return_value.all.return_value = []
             elif "FROM overtime_authorizations" in s: m.scalar_one_or_none.return_value = None
             elif "INSERT INTO attendance_summaries" in s:
-                nonlocal upserted
-                upserted = stmt.compile().params
+                nonlocal upserted_day1
+                upserted_day1 = stmt.compile().params
             return m
         async def commit(self): pass
         async def flush(self): pass
@@ -152,22 +175,20 @@ async def test_audit_case_2_cross_midnight_night_shift_failure():
     with patch("app.workers.tasks.summary_calculator.AsyncWorkerSessionLocal", return_value=MockSession()):
         await calculate_daily_summary_async(target_date, employee_pin="9002")
 
-    # EVIDENCIA DEL FALLO:
-    # La salida automática genera datetime(2026, 10, 21, 06:00), anterior a las 22:00, arrojando 0.00 horas
-    assert upserted["horas_trabajadas"] == Decimal("0.00")
-    assert upserted["salida"] == datetime(2026, 10, 21, 6, 0, tzinfo=mx_tz)
+    # AFIRMACIÓN CORRECTA:
+    # Día 1 debe reconocer la salida a las 06:00 del día siguiente y computar las horas reales
+    assert upserted_day1.get("salida") == datetime(2026, 10, 22, 6, 0, 0, tzinfo=mx_tz)
+    assert upserted_day1.get("horas_trabajadas") >= Decimal("7.00")
+    assert upserted_day1.get("status") == SummaryStatus.NORMAL
 
 
 @pytest.mark.asyncio
-async def test_audit_case_3_retardo_mayor_discounts_full_day_wage():
+async def test_audit_case_3_retardo_mayor_preserves_paid_day_wage():
     """
-    HALLAZGO CRÍTICO #3: Retardo mayor (>30 min) borra el día trabajado de la Nómina (dias_pagaderos - 1).
-    Si un empleado llega a las 08:35 (nominal 08:00, tolerancia 10m, retardo mayor 30m) y trabaja
-    hasta las 17:00 (7.5 horas efectivas):
-    1. summary_calculator le asigna status = INCIDENCIA.
-    2. compute_period_consolidated solo suma d_trab si status in ('normal', 'retardo').
-       Por tener status = INCIDENCIA, d_trab = 0.
-    3. dias_pagaderos = d_trab + d_desc + d_fest. Se pierde el pago de todo el día trabajado.
+    PASO 0 - AUD-003:
+    Retardo de 35 minutos con 7.5 horas efectivamente trabajadas:
+    - Se registra la incidencia disciplinaria de retardo mayor.
+    - Pero dias_pagaderos DEBE ser 1.0 (no 0.0), sin descontar el salario por el trabajo devengado (Arts. 56 y 82 LFT).
     """
     user = BiometricUser(
         id=uuid.uuid4(),
@@ -186,7 +207,7 @@ async def test_audit_case_3_retardo_mayor_discounts_full_day_wage():
         status="abierto",
     )
 
-    # Resumen con 7.5 horas trabajadas pero status = INCIDENCIA por retardo mayor
+    # Resumen con 7.5 horas trabajadas y status = INCIDENCIA por retardo de 35 min
     s1 = AttendanceSummary(
         id=uuid.uuid4(),
         employee_pin="9003",
@@ -212,25 +233,23 @@ async def test_audit_case_3_retardo_mayor_discounts_full_day_wage():
     consolidated, _, _, _ = await compute_period_consolidated(period, MockSession())
     emp = consolidated[0]
 
-    # EVIDENCIA DEL FALLO:
-    # Horas trabajadas = 7.50h, pero días trabajados = 0 y días pagaderos = 0.0!
+    # AFIRMACIÓN CORRECTA:
+    # 7.5h trabajadas deben contar como 1 día trabajado y 1.0 día pagadero
     assert emp.horas_trabajadas_total == 7.50
-    assert emp.incidencias == 1
-    assert emp.dias_trabajados == 0  # <--- FALLA: no se contó como laborado
-    assert emp.dias_pagaderos == 0.0  # <--- FALLA: se le descuenta el salario completo
+    assert emp.incidencias >= 1
+    assert emp.dias_trabajados == 1
+    assert emp.dias_pagaderos == 1.0
 
 
 @pytest.mark.asyncio
-async def test_audit_case_4_overtime_split_reset_on_recalculation():
+async def test_audit_case_4_overtime_respects_9h_weekly_cap():
     """
-    HALLAZGO ALTO #4: summary_calculator sobreescribe y elimina el desglose legal de Horas Triples.
-    En la LFT (Art. 66/67/68), el límite semanal de horas dobles es 9h; el excedente es triple.
-    overtime.py realiza el desglose (ej. si había 8h previas y se autorizan 3h: 1h doble + 2h triples).
-    Sin embargo, al correr calculate_daily_summary_async:
-    - approved_ot.tipo es 'doble'
-    - Asigna summary.horas_extra_dobles = approved_ot.horas_autorizadas (todas como dobles)
-    - summary.horas_extra_triples = 0.00
-    Elimina por completo la separación de horas triples ordenada por la LFT.
+    PASO 0 - AUD-004:
+    Tope legal de horas extras semanales (LFT Arts. 66, 67 y 68):
+    - El colaborador ya acumulaba 8.0 horas extras en la semana.
+    - Hoy labora 3.0 horas extras autorizadas.
+    - El tope legal de horas dobles es de 9 horas a la semana.
+    - Por ende: 1.0 hora debe ser DOBLE (8 + 1 = 9h) y las 2.0 horas restantes deben ser TRIPLES.
     """
     target_date = date(2026, 10, 22)
     user_id = uuid.uuid4()
@@ -248,7 +267,6 @@ async def test_audit_case_4_overtime_split_reset_on_recalculation():
         is_active=True,
     )
 
-    # Checadas de 08:00 a 19:00 (3h extras)
     p_in = AttendanceLog(
         id=uuid.uuid4(),
         pin="9004",
@@ -262,8 +280,6 @@ async def test_audit_case_4_overtime_split_reset_on_recalculation():
         status=1,
     )
 
-    # Autorización registrada con tipo='doble' pero horas_autorizadas=3.00
-    # (El colaborador ya acumulaba 8h previas en la semana, por lo que legalmente 1h es doble y 2h triples)
     mock_ot = OvertimeAuthorization(
         id=uuid.uuid4(),
         biometric_user_id=user_id,
@@ -272,7 +288,7 @@ async def test_audit_case_4_overtime_split_reset_on_recalculation():
         horas_autorizadas=Decimal("3.00"),
         tipo="doble",
         status="aprobado",
-        motivo="Cierre mensual",
+        motivo="Cierre",
     )
 
     upserted = {}
@@ -300,144 +316,47 @@ async def test_audit_case_4_overtime_split_reset_on_recalculation():
     with patch("app.workers.tasks.summary_calculator.AsyncWorkerSessionLocal", return_value=MockSession()):
         await calculate_daily_summary_async(target_date, employee_pin="9004")
 
-    # EVIDENCIA DEL FALLO:
-    # summary_calculator asigna las 3.00 horas a dobles y 0.00 a triples, ignorando el tope legal de 9h
-    assert upserted["horas_extra_dobles"] == Decimal("3.00")
-    assert upserted["horas_extra_triples"] == Decimal("0.00")
+    # AFIRMACIÓN CORRECTA (Debe respetar tope semanal y no poner 3.0 dobles y 0 triples):
+    assert upserted.get("horas_extra_dobles") == Decimal("1.00")
+    assert upserted.get("horas_extra_triples") == Decimal("2.00")
 
 
 @pytest.mark.asyncio
-async def test_audit_case_5_early_departure_unflagged():
+async def test_audit_case_5_delete_punch_is_rejected():
     """
-    HALLAZGO MEDIO #5: Salida anticipada no detectada ni clasificada.
-    Un empleado con horario 08:00 a 17:00 checa salida a las 12:00 (se retira 5 horas antes).
-    El calculador califica el estatus como NORMAL (Puntual) simplemente porque checó puntual a las 08:00.
-    No se genera alerta de salida prematura ni abandono de jornada.
+    PASO 0 - AUD-005:
+    Intento de borrar físicamente una checada original en AttendanceLog.
+    Debe ser RECHAZADO (HTTPException 400, 403 o 405) para garantizar la inmutabilidad y preservar
+    la evidencia probatoria laboral conforme a los Arts. 784, 804 y 805 de la LFT.
     """
-    target_date = date(2026, 10, 23)
-    user_id = uuid.uuid4()
-    mock_user = BiometricUser(id=user_id, pin="9005", is_active=True)
-
-    mock_shift = Shift(
-        id=uuid.uuid4(),
-        nombre="Turno Completo",
-        hora_entrada=time(8, 0),
-        hora_salida=time(17, 0),
-        tolerancia_minutos=10,
-        retardo_mayor_minutos=30,
-        salida_automatica=False,
-        dias_laborales=[1, 2, 3, 4, 5],
-        is_active=True,
-    )
-
-    p_in = AttendanceLog(
+    mock_log = AttendanceLog(
         id=uuid.uuid4(),
         pin="9005",
-        punch_time=datetime(2026, 10, 23, 8, 0, 0, tzinfo=mx_tz),
+        punch_time=datetime(2026, 10, 20, 8, 0, tzinfo=mx_tz),
         status=0,
     )
-    p_out = AttendanceLog(
+    mock_user = UserProfile(
         id=uuid.uuid4(),
-        pin="9005",
-        punch_time=datetime(2026, 10, 23, 12, 0, 0, tzinfo=mx_tz),  # Se fue 5h antes
-        status=1,
+        username="supervisor",
+        full_name="Supervisor General",
+        role="admin",
     )
-
-    upserted = {}
 
     class MockSession:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *args): pass
         async def execute(self, stmt):
-            s = str(stmt)
             m = MagicMock()
-            if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
-            elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
-            elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
-            elif "FROM shifts" in s: m.scalar_one_or_none.return_value = mock_shift
-            elif "FROM attendance_logs" in s: m.scalars.return_value.all.return_value = [p_in, p_out]
-            elif "FROM break_schedule_overrides" in s: m.scalars.return_value.all.return_value = []
-            elif "FROM overtime_authorizations" in s: m.scalar_one_or_none.return_value = None
-            elif "INSERT INTO attendance_summaries" in s:
-                nonlocal upserted
-                upserted = stmt.compile().params
+            m.scalar_one_or_none.return_value = mock_log
             return m
+        async def delete(self, obj): pass
         async def commit(self): pass
-        async def flush(self): pass
 
-    with patch("app.workers.tasks.summary_calculator.AsyncWorkerSessionLocal", return_value=MockSession()):
-        await calculate_daily_summary_async(target_date, employee_pin="9005")
+    # AFIRMACIÓN CORRECTA:
+    # El intento de eliminación física debe lanzar una excepción HTTP de rechazo
+    with pytest.raises(HTTPException) as exc_info:
+        await delete_punch(
+            punch_id=mock_log.id,
+            db=MockSession(),
+            current_user=mock_user,
+        )
 
-    # EVIDENCIA DEL FALLO:
-    # Marca NORMAL a pesar de que el colaborador se fue a mitad del turno
-    assert upserted["status"] == SummaryStatus.NORMAL
-    assert upserted["notes"] is None
-
-
-@pytest.mark.asyncio
-async def test_audit_case_6_blind_lunch_deduction_without_actual_lunch():
-    """
-    HALLAZGO MEDIO #6: Deducción ciega de comida sin verificar checadas de comedor ni jornada reducida.
-    Si un empleado labora jornada de medio día (ej. sábado de 08:00 a 13:00, 5 horas sin descanso para comer),
-    el turno descuenta automáticamente shift.minutos_comida (60 min = 1.0h).
-    El empleado trabaja 5.0h pero el sistema le reporta 4.0h.
-    """
-    target_date = date(2026, 10, 24)
-    user_id = uuid.uuid4()
-    mock_user = BiometricUser(id=user_id, pin="9006", is_active=True)
-
-    mock_shift = Shift(
-        id=uuid.uuid4(),
-        nombre="Turno Sabatino",
-        hora_entrada=time(8, 0),
-        hora_salida=time(13, 0),
-        tolerancia_minutos=10,
-        retardo_mayor_minutos=30,
-        minutos_comida=60,  # 1 hora configurada en turno
-        salida_automatica=False,
-        dias_laborales=[6],
-        is_active=True,
-    )
-
-    p_in = AttendanceLog(
-        id=uuid.uuid4(),
-        pin="9006",
-        punch_time=datetime(2026, 10, 24, 8, 0, 0, tzinfo=mx_tz),
-        status=0,
-    )
-    p_out = AttendanceLog(
-        id=uuid.uuid4(),
-        pin="9006",
-        punch_time=datetime(2026, 10, 24, 13, 0, 0, tzinfo=mx_tz),
-        status=1,
-    )
-
-    upserted = {}
-
-    class MockSession:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *args): pass
-        async def execute(self, stmt):
-            s = str(stmt)
-            m = MagicMock()
-            if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
-            elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
-            elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
-            elif "FROM shifts" in s: m.scalar_one_or_none.return_value = mock_shift
-            elif "FROM attendance_logs" in s: m.scalars.return_value.all.return_value = [p_in, p_out]
-            elif "FROM break_schedule_overrides" in s: m.scalars.return_value.all.return_value = []
-            elif "FROM overtime_authorizations" in s: m.scalar_one_or_none.return_value = None
-            elif "INSERT INTO attendance_summaries" in s:
-                nonlocal upserted
-                upserted = stmt.compile().params
-            return m
-        async def commit(self): pass
-        async def flush(self): pass
-
-    with patch("app.workers.tasks.summary_calculator.AsyncWorkerSessionLocal", return_value=MockSession()):
-        await calculate_daily_summary_async(target_date, employee_pin="9006")
-
-    # EVIDENCIA DEL FALLO:
-    # 13:00 - 08:00 = 5.0h, pero net_h = 5.0 - 1.0 = 4.0h
-    assert upserted["horas_trabajadas"] == Decimal("4.00")
-    assert upserted["horas_comida"] == Decimal("1.00")
+    assert exc_info.value.status_code in (400, 403, 405)
