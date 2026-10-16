@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import {
   Table,
   TableHeader,
@@ -795,15 +796,13 @@ export const IncidentsManager: React.FC = () => {
                   </span>
                 </div>
 
-                <label className="flex items-center gap-2 cursor-pointer font-medium text-foreground">
-                  <input
-                    type="checkbox"
+                <div className="flex items-center gap-2.5">
+                  <span className="font-medium text-xs text-foreground">Con Goce de Sueldo</span>
+                  <Switch
                     checked={formConGoce}
-                    onChange={e => setFormConGoce(e.target.checked)}
-                    className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
+                    onCheckedChange={setFormConGoce}
                   />
-                  <span>Con Goce de Sueldo</span>
-                </label>
+                </div>
               </div>
 
               {/* Motivo de justificación */}

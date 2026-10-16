@@ -3,6 +3,7 @@ import { CalendarClock, Utensils, LogOut, Coffee, Plus, Trash2, Sparkles } from 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { createShift, updateShift } from '@/api/shifts';
 import type { Shift, ShiftBreakRule } from '@/types';
 
@@ -283,17 +284,20 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
               </div>
             </div>
 
-            <label className="flex items-center gap-2 pt-1 cursor-pointer">
-              <input
-                type="checkbox"
+            <div className="flex items-center justify-between pt-2 border-t border-border/40 mt-1">
+              <div className="space-y-0.5">
+                <span className="text-xs text-foreground font-medium block">
+                  Descontar tiempo de comida de la jornada laboral
+                </span>
+                <span className="text-[11px] text-muted-foreground block">
+                  Resta {minutosComida} min del cómputo diario de horas trabajadas.
+                </span>
+              </div>
+              <Switch
                 checked={comidaDescontable}
-                onChange={e => setComidaDescontable(e.target.checked)}
-                className="rounded border-border text-primary focus:ring-primary/30"
+                onCheckedChange={setComidaDescontable}
               />
-              <span className="text-xs text-foreground font-medium">
-                Descontar tiempo de comida de la jornada laboral
-              </span>
-            </label>
+            </div>
           </div>
 
           {/* Horario de Descanso / Picnic */}
@@ -343,17 +347,20 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
               </div>
             </div>
 
-            <label className="flex items-center gap-2 pt-1 cursor-pointer">
-              <input
-                type="checkbox"
+            <div className="flex items-center justify-between pt-2 border-t border-border/40 mt-1">
+              <div className="space-y-0.5">
+                <span className="text-xs text-foreground font-medium block">
+                  Descontar pausa de picnic de la jornada
+                </span>
+                <span className="text-[11px] text-muted-foreground block">
+                  Por defecto desactivado: pausas breves de 10 min son tiempo pagado.
+                </span>
+              </div>
+              <Switch
                 checked={picnicDescontable}
-                onChange={e => setPicnicDescontable(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary"
+                onCheckedChange={setPicnicDescontable}
               />
-              <span className="text-[11px] text-muted-foreground">
-                Descontar de la jornada neta (Por defecto apagado: pausas breves de 10 min son tiempo pagado).
-              </span>
-            </label>
+            </div>
           </div>
 
           {/* Sección Dinámica: Otras Pausas y Descansos Adicionales */}
@@ -453,28 +460,24 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-border/50 text-[11px]">
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
+                    <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-border/50 text-[11px]">
+                      <div className="flex items-center gap-2">
+                        <Switch
                           checked={p.es_descontable}
-                          onChange={e => handleUpdatePausa(idx, 'es_descontable', e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary"
+                          onCheckedChange={val => handleUpdatePausa(idx, 'es_descontable', val)}
                         />
                         <span className={p.es_descontable ? "text-amber-400 font-semibold" : "text-muted-foreground"}>
-                          {p.es_descontable ? 'Descontar de nómina' : 'Con goce de sueldo (LFT)'}
+                          {p.es_descontable ? 'Descontar de nómina' : 'Con goce de sueldo'}
                         </span>
-                      </label>
+                      </div>
 
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
+                      <div className="flex items-center gap-2">
+                        <Switch
                           checked={Boolean(p.requiere_checada)}
-                          onChange={e => handleUpdatePausa(idx, 'requiere_checada', e.target.checked)}
-                          className="h-3.5 w-3.5 rounded border-border text-primary focus:ring-primary"
+                          onCheckedChange={val => handleUpdatePausa(idx, 'requiere_checada', val)}
                         />
                         <span className="text-muted-foreground">Requiere checada en reloj</span>
-                      </label>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -482,15 +485,9 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
             )}
           </div>
 
-          {/* Salida Automática Checkbox */}
-          <div className="rounded-lg border border-primary/30 p-3 bg-primary/5 space-y-2">
-            <label className="flex items-start gap-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={salidaAutomatica}
-                onChange={e => setSalidaAutomatica(e.target.checked)}
-                className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-primary"
-              />
+          {/* Salida Automática Switch */}
+          <div className="rounded-lg border border-primary/30 p-3 bg-primary/5">
+            <div className="flex items-start justify-between gap-3">
               <div className="space-y-0.5">
                 <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                   <LogOut className="h-3.5 w-3.5 text-primary" />
@@ -500,7 +497,12 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
                   Si el trabajador marca entrada y no checa salida, el sistema cerrará automáticamente la jornada con la hora de salida del turno ({horaSalida}), eliminando la incidencia de omisión. Si se registra una checada manual posterior, se canalizará a RRHH como posible tiempo extra.
                 </p>
               </div>
-            </label>
+              <Switch
+                checked={salidaAutomatica}
+                onCheckedChange={setSalidaAutomatica}
+                className="mt-0.5 shrink-0"
+              />
+            </div>
           </div>
 
           {/* Tolerancias */}
