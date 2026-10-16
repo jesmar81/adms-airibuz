@@ -8,13 +8,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db
+from app.core.config import settings
 from app.models.overtime import OvertimeAuthorization
 from app.models.summary import AttendanceSummary, SummaryStatus
 from app.models.user import BiometricUser
 from app.schemas.auth import UserProfile
 from app.schemas.overtime import OvertimeApproval, OvertimeCreate, OvertimeResponse
+from app.services.attendance_calculation import AttendanceCalculationEngine
 
-router = APIRouter(prefix="/overtime", tags=["Tiempo Extra (LFT México)"])
+router = APIRouter(prefix="/overtime", tags=["Tiempo Extra"])
 
 
 def get_week_bounds(target_date: date) -> tuple[date, date]:
@@ -35,7 +37,7 @@ async def list_overtime(
 ):
     """
     Lista las solicitudes y detecciones de tiempo extraordinario pendientes o evaluadas por RRHH.
-    Incluye indicadores de cumplimiento de la LFT (Arts. 66, 67 y 68).
+    Incluye indicadores de límites diarios y semanales acumulados.
     """
     stmt = (
         select(OvertimeAuthorization)
@@ -70,11 +72,12 @@ async def list_overtime(
         semana_horas = sum(float(a.horas_autorizadas) for a in approved_week)
         semana_dias = len({a.fecha for a in approved_week})
 
+        weekly_cap = getattr(settings, "OVERTIME_MAX_WEEKLY_DOUBLES", Decimal("9.00"))
         warning = None
         if semana_dias >= 3:
-            warning = "Límite LFT excedido: ya cuenta con 3 días de tiempo extra esta semana (Art. 66 LFT)."
-        elif semana_horas >= 9:
-            warning = f"Límite 9h dobles alcanzado ({semana_horas:.1f}h acumuladas). Las horas adicionales deben pagarse triples (Art. 68 LFT)."
+            warning = "Límite semanal excedido: ya cuenta con 3 o más días con tiempo extra esta semana."
+        elif semana_horas >= float(weekly_cap):
+            warning = f"Límite de {weekly_cap:.0f}h dobles alcanzado ({semana_horas:.1f}h acumuladas). Las horas adicionales se clasificarán como triples."
 
         emp_name = None
         pin = None
@@ -221,18 +224,36 @@ async def create_manual_overtime(
             else:
                 summary.notes = f"Tiempo extra manual: {horas_autorizadas}h ({tipo_calculado})"
 
-        # Clasificación legal dobles vs triples
-        if tipo_calculado == "doble":
-            horas_disponibles_dobles = max(0.0, 9.0 - semana_horas_previas)
-            if float(horas_autorizadas) <= horas_disponibles_dobles:
-                summary.horas_extra_dobles = horas_autorizadas
-                summary.horas_extra_triples = Decimal("0.00")
-            else:
-                summary.horas_extra_dobles = Decimal(str(round(horas_disponibles_dobles, 2)))
-                summary.horas_extra_triples = Decimal(str(round(float(horas_autorizadas) - horas_disponibles_dobles, 2)))
-        else:
-            summary.horas_extra_dobles = Decimal("0.00")
-            summary.horas_extra_triples = horas_autorizadas
+        # Clasificación mixta dobles vs triples (AUD-004)
+        daily_cap = getattr(settings, "OVERTIME_MAX_DAILY_DOUBLES", Decimal("3.00"))
+        weekly_cap = getattr(settings, "OVERTIME_MAX_WEEKLY_DOUBLES", Decimal("9.00"))
+
+        stmt_prev_sums = select(AttendanceSummary).where(
+            AttendanceSummary.biometric_user_id == payload.biometric_user_id,
+            AttendanceSummary.fecha >= week_start,
+            AttendanceSummary.fecha <= week_end,
+            AttendanceSummary.fecha != payload.fecha,
+        )
+        res_prev_sums = await db.execute(stmt_prev_sums)
+        prev_sums = res_prev_sums.scalars().all()
+        semana_dobles_previas = sum((s.horas_extra_dobles or Decimal("0.00")) for s in prev_sums)
+
+        if semana_dobles_previas == Decimal("0.00"):
+            semana_dobles_previas = sum(
+                min(Decimal(str(a.horas_autorizadas)), daily_cap)
+                for a in approved_week
+                if a.tipo != "triple"
+            )
+
+        dobles, triples = AttendanceCalculationEngine.calculate_overtime_split(
+            horas_autorizadas=horas_autorizadas,
+            tipo=tipo_calculado,
+            accumulated_weekly_doubles=semana_dobles_previas,
+            max_daily_doubles=daily_cap,
+            max_weekly_doubles=weekly_cap,
+        )
+        summary.horas_extra_dobles = dobles
+        summary.horas_extra_triples = triples
 
     await db.commit()
     await db.refresh(ot)
@@ -245,9 +266,9 @@ async def create_manual_overtime(
 
     warning = None
     if semana_dias_previos >= 3:
-        warning = "Nota LFT: El colaborador superó los 3 días de jornada extraordinaria en la semana (Art. 66 LFT)."
-    elif semana_horas_previas + float(horas_autorizadas) > 9.0:
-        warning = f"Aviso LFT: Acumulado semanal ({semana_horas_previas + float(horas_autorizadas):.1f}h) excede el límite de 9h dobles (Art. 68 LFT)."
+        warning = "Aviso: El colaborador superó los 3 días de jornada extraordinaria en la semana."
+    elif semana_horas_previas + float(horas_autorizadas) > float(weekly_cap):
+        warning = f"Aviso: Acumulado semanal ({semana_horas_previas + float(horas_autorizadas):.1f}h) excede el límite de {weekly_cap:.0f}h dobles."
 
     return OvertimeResponse(
         id=ot.id,
@@ -278,7 +299,7 @@ async def authorize_overtime(
 ):
     """
     RRHH aprueba o rechaza el tiempo extraordinario detectado.
-    Aplica automáticamente la clasificación 'doble' o 'triple' según la acumulación semanal (Art. 67 y 68 LFT)
+    Aplica automáticamente la clasificación 'doble' o 'triple' según límites diarios y semanales acumulados
     y actualiza de inmediato el registro en 'attendance_summaries'.
     """
     stmt = (
@@ -362,9 +383,12 @@ async def authorize_overtime(
     ot.status = "aprobado"
     ot.horas_autorizadas = horas_a_autorizar
     ot.tipo = tipo_calculado
-    ot.motivo = payload.motivo or "Tiempo extra autorizado conforme a LFT"
+    ot.motivo = payload.motivo or "Tiempo extra autorizado conforme a políticas laborales"
     ot.aprobado_por = current_user.full_name
     ot.aprobado_at = datetime.now(timezone.utc)
+
+    daily_cap = getattr(settings, "OVERTIME_MAX_DAILY_DOUBLES", Decimal("3.00"))
+    weekly_cap = getattr(settings, "OVERTIME_MAX_WEEKLY_DOUBLES", Decimal("9.00"))
 
     stmt_sum = select(AttendanceSummary).where(
         AttendanceSummary.biometric_user_id == ot.biometric_user_id,
@@ -373,26 +397,41 @@ async def authorize_overtime(
     summary = (await db.execute(stmt_sum)).scalar_one_or_none()
     if summary:
         summary.horas_extra = horas_a_autorizar
-        if tipo_calculado == "doble":
-            horas_disponibles_dobles = max(0.0, 9.0 - semana_horas_previas)
-            if float(horas_a_autorizar) <= horas_disponibles_dobles:
-                summary.horas_extra_dobles = horas_a_autorizar
-                summary.horas_extra_triples = Decimal("0.00")
-            else:
-                summary.horas_extra_dobles = Decimal(str(round(horas_disponibles_dobles, 2)))
-                summary.horas_extra_triples = Decimal(str(round(float(horas_a_autorizar) - horas_disponibles_dobles, 2)))
-        else:
-            summary.horas_extra_dobles = Decimal("0.00")
-            summary.horas_extra_triples = horas_a_autorizar
 
-        summary.notes = f"Tiempo extra autorizado: {horas_a_autorizar}h ({tipo_calculado})"
+        stmt_prev_sums = select(AttendanceSummary).where(
+            AttendanceSummary.biometric_user_id == ot.biometric_user_id,
+            AttendanceSummary.fecha >= week_start,
+            AttendanceSummary.fecha <= week_end,
+            AttendanceSummary.fecha != ot.fecha,
+        )
+        res_prev_sums = await db.execute(stmt_prev_sums)
+        prev_sums = res_prev_sums.scalars().all()
+        semana_dobles_previas = sum((s.horas_extra_dobles or Decimal("0.00")) for s in prev_sums)
+
+        if semana_dobles_previas == Decimal("0.00"):
+            semana_dobles_previas = sum(
+                min(Decimal(str(a.horas_autorizadas)), daily_cap)
+                for a in approved_week
+                if a.tipo != "triple"
+            )
+
+        dobles, triples = AttendanceCalculationEngine.calculate_overtime_split(
+            horas_autorizadas=horas_a_autorizar,
+            tipo=tipo_calculado,
+            accumulated_weekly_doubles=semana_dobles_previas,
+            max_daily_doubles=daily_cap,
+            max_weekly_doubles=weekly_cap,
+        )
+        summary.horas_extra_dobles = dobles
+        summary.horas_extra_triples = triples
+        summary.notes = f"Tiempo extra autorizado: {horas_a_autorizar}h (dobles: {dobles}h, triples: {triples}h)"
 
     await db.commit()
     await db.refresh(ot)
 
     warning = None
     if semana_dias_previos >= 3:
-        warning = "Nota LFT: El colaborador superó los 3 días de jornada extraordinaria semanal (Art. 66 LFT)."
+        warning = "Aviso: El colaborador superó los 3 días de jornada extraordinaria semanal."
 
     return OvertimeResponse(
         id=ot.id,

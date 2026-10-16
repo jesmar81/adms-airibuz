@@ -422,3 +422,101 @@ def test_lunch_deducted_only_when_checkbox_checked():
     assert res_no_desc.horas_comida == Decimal("0.00")
     assert res_no_desc.horas_trabajadas == Decimal("6.00")
 
+
+def test_overtime_split_mixed_criteria_daily_and_weekly_caps():
+    """AUD-004: Desglose mixto de horas extra con tope diario (3h) y semanal (9h / 12h)."""
+    # 1. Tope diario (3h): 5h autorizadas en un solo día sin acumulación previa
+    # -> 3.00h dobles y 2.00h triples
+    d1, t1 = AttendanceCalculationEngine.calculate_overtime_split(
+        horas_autorizadas=Decimal("5.00"),
+        tipo="doble",
+        accumulated_weekly_doubles=Decimal("0.00"),
+    )
+    assert d1 == Decimal("3.00")
+    assert t1 == Decimal("2.00")
+
+    # 2. Tope semanal: 2h autorizadas hoy con 8h dobles acumuladas en la semana
+    # -> 1.00h doble (llega a 9h) y 1.00h triple
+    d2, t2 = AttendanceCalculationEngine.calculate_overtime_split(
+        horas_autorizadas=Decimal("2.00"),
+        tipo="doble",
+        accumulated_weekly_doubles=Decimal("8.00"),
+    )
+    assert d2 == Decimal("1.00")
+    assert t2 == Decimal("1.00")
+
+    # 3. Tope semanal agotado: 3h autorizadas hoy con 9h ya acumuladas
+    # -> 0.00h dobles y 3.00h triples
+    d3, t3 = AttendanceCalculationEngine.calculate_overtime_split(
+        horas_autorizadas=Decimal("3.00"),
+        tipo="doble",
+        accumulated_weekly_doubles=Decimal("9.00"),
+    )
+    assert d3 == Decimal("0.00")
+    assert t3 == Decimal("3.00")
+
+    # 4. Parámetro configurable expandido a 12h semanales
+    # -> 10h acumuladas, 4h autorizadas hoy:
+    # Candidato diario = min(4, 3) = 3h
+    # Capacidad semanal = 12 - 10 = 2h
+    # Dobles = min(3, 2) = 2.00h; Triples = 4 - 2 = 2.00h
+    d4, t4 = AttendanceCalculationEngine.calculate_overtime_split(
+        horas_autorizadas=Decimal("4.00"),
+        tipo="doble",
+        accumulated_weekly_doubles=Decimal("10.00"),
+        max_weekly_doubles=Decimal("12.00"),
+    )
+    assert d4 == Decimal("2.00")
+    assert t4 == Decimal("2.00")
+
+    # 5. Tipo explícito "triple"
+    d5, t5 = AttendanceCalculationEngine.calculate_overtime_split(
+        horas_autorizadas=Decimal("3.50"),
+        tipo="triple",
+        accumulated_weekly_doubles=Decimal("0.00"),
+    )
+    assert d5 == Decimal("0.00")
+    assert t5 == Decimal("3.50")
+
+
+def test_calculate_day_with_approved_overtime():
+    """AUD-004: calculate_day integra el cálculo de horas extra dobles y triples."""
+    shift = Shift(
+        id=uuid.uuid4(),
+        nombre="Turno 8h",
+        hora_entrada=time(8, 0),
+        hora_salida=time(16, 0),
+        tolerancia_minutos=10,
+        retardo_mayor_minutos=30,
+        minutos_comida=60,
+        comida_descontable=False,
+        dias_laborales=[1, 2, 3, 4, 5],
+    )
+    p_in = AttendanceLog(
+        id=uuid.uuid4(),
+        pin="1007",
+        punch_time=datetime(2026, 10, 19, 8, 0, tzinfo=mx_tz),
+        status=0,
+    )
+    p_out = AttendanceLog(
+        id=uuid.uuid4(),
+        pin="1007",
+        punch_time=datetime(2026, 10, 19, 20, 0, tzinfo=mx_tz),
+        status=1,
+    )
+
+    res = AttendanceCalculationEngine.calculate_day(
+        target_date=date(2026, 10, 19),
+        employee_pin="1007",
+        shift=shift,
+        raw_punches=[p_in, p_out],
+        approved_overtime_hours=Decimal("4.00"),
+        approved_overtime_type="doble",
+        accumulated_weekly_doubles=Decimal("7.50"),
+    )
+
+    assert res.horas_extra == Decimal("4.00")
+    # Candidato diario = min(4, 3) = 3; Capacidad semanal = 9 - 7.5 = 1.5h
+    assert res.horas_extra_dobles == Decimal("1.50")
+    assert res.horas_extra_triples == Decimal("2.50")
+

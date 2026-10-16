@@ -195,7 +195,7 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
                         elif existing_ot.status == "pendiente":
                             existing_ot.horas_detectadas = Decimal(str(extra_hours))
 
-            # Autorización de horas extras aprobadas
+            # Autorización de horas extras aprobadas y desglose mixto (AUD-004)
             stmt_ot_app = select(OvertimeAuthorization).where(
                 OvertimeAuthorization.biometric_user_id == user.id,
                 OvertimeAuthorization.fecha == target_date,
@@ -203,16 +203,44 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
             )
             res_ot_app = await db.execute(stmt_ot_app)
             approved_ot = res_ot_app.scalar_one_or_none()
-            if approved_ot:
+            if approved_ot and approved_ot.horas_autorizadas and approved_ot.horas_autorizadas > Decimal("0.00"):
                 horas_extra = approved_ot.horas_autorizadas
-                if approved_ot.tipo == "doble":
-                    horas_extra_dobles = approved_ot.horas_autorizadas
-                    horas_extra_triples = Decimal("0.00")
-                else:
-                    horas_extra_dobles = Decimal("0.00")
-                    horas_extra_triples = approved_ot.horas_autorizadas
 
-                ot_note = f"Tiempo extra autorizado: {horas_extra}h ({approved_ot.tipo})"
+                # Acumulado previo de horas dobles en la semana
+                monday = target_date - timedelta(days=target_date.weekday())
+                stmt_prev_sum = select(AttendanceSummary).where(
+                    AttendanceSummary.biometric_user_id == user.id,
+                    AttendanceSummary.fecha >= monday,
+                    AttendanceSummary.fecha < target_date,
+                )
+                res_prev_sum = await db.execute(stmt_prev_sum)
+                prev_sums = res_prev_sum.scalars().all() if hasattr(res_prev_sum, "scalars") else []
+                accum_doubles = sum((s.horas_extra_dobles or Decimal("0.00")) for s in prev_sums)
+
+                if accum_doubles == Decimal("0.00"):
+                    stmt_prev_ot = select(OvertimeAuthorization).where(
+                        OvertimeAuthorization.biometric_user_id == user.id,
+                        OvertimeAuthorization.fecha >= monday,
+                        OvertimeAuthorization.fecha < target_date,
+                        OvertimeAuthorization.status == "aprobado",
+                    )
+                    res_prev_ot = await db.execute(stmt_prev_ot)
+                    prev_ots = res_prev_ot.scalars().all() if hasattr(res_prev_ot, "scalars") else []
+                    daily_cap_ref = getattr(settings, "OVERTIME_MAX_DAILY_DOUBLES", Decimal("3.00"))
+                    accum_doubles = sum(min(Decimal(str(o.horas_autorizadas)), daily_cap_ref) for o in prev_ots if o.tipo != "triple")
+
+                daily_cap = getattr(settings, "OVERTIME_MAX_DAILY_DOUBLES", Decimal("3.00"))
+                weekly_cap = getattr(settings, "OVERTIME_MAX_WEEKLY_DOUBLES", Decimal("9.00"))
+
+                horas_extra_dobles, horas_extra_triples = AttendanceCalculationEngine.calculate_overtime_split(
+                    horas_autorizadas=horas_extra,
+                    tipo=approved_ot.tipo,
+                    accumulated_weekly_doubles=accum_doubles,
+                    max_daily_doubles=daily_cap,
+                    max_weekly_doubles=weekly_cap,
+                )
+
+                ot_note = f"Tiempo extra autorizado: {horas_extra}h (dobles: {horas_extra_dobles}h, triples: {horas_extra_triples}h)"
                 notes = f"{notes} | {ot_note}" if notes else ot_note
 
             # Upsert en attendance_summaries con snapshots exactos y días pagaderos

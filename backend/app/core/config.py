@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -54,6 +55,16 @@ class Settings(BaseSettings):
     ATTENDANCE_DEBOUNCE_SECONDS: int = Field(
         default=60,
         description="Umbral en segundos para descartar checadas duplicadas o rebotes biométricos consecutivos (AUD-001)",
+    )
+
+    # Límites y Reglas de Horas Extra (AUD-004)
+    OVERTIME_MAX_DAILY_DOUBLES: Decimal = Field(
+        default=Decimal("3.00"),
+        description="Límite máximo de horas extra dobles permitidas por día laboral",
+    )
+    OVERTIME_MAX_WEEKLY_DOUBLES: Decimal = Field(
+        default=Decimal("9.00"),
+        description="Límite máximo acumulado de horas extra dobles permitidas por semana laboral",
     )
 
     model_config = SettingsConfigDict(

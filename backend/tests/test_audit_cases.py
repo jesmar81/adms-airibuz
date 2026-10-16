@@ -368,7 +368,6 @@ async def test_audit_case_3_retardo_mayor_preserves_paid_day_wage():
     assert emp.dias_pagaderos == 1.0
 
 
-@pytest.mark.xfail(reason="pendiente fase 2, fuera de esta entrega")
 @pytest.mark.asyncio
 async def test_audit_case_4_overtime_respects_9h_weekly_cap():
     """
@@ -419,6 +418,16 @@ async def test_audit_case_4_overtime_respects_9h_weekly_cap():
         motivo="Cierre",
     )
 
+    # Resumen previo en la misma semana con 8.0 horas dobles acumuladas
+    mock_prev_summary = AttendanceSummary(
+        id=uuid.uuid4(),
+        biometric_user_id=user_id,
+        employee_pin="9004",
+        fecha=date(2026, 10, 21),
+        horas_extra_dobles=Decimal("8.00"),
+        horas_extra_triples=Decimal("0.00"),
+    )
+
     upserted = {}
 
     class MockSession:
@@ -427,16 +436,20 @@ async def test_audit_case_4_overtime_respects_9h_weekly_cap():
         async def execute(self, stmt):
             s = str(stmt)
             m = MagicMock()
-            if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
+            if "INSERT INTO attendance_summaries" in s:
+                nonlocal upserted
+                upserted = stmt.compile().params
+            elif "FROM attendance_summaries" in s:
+                m.scalars.return_value.all.return_value = [mock_prev_summary]
+            elif "FROM holidays" in s: m.scalar_one_or_none.return_value = None
             elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
             elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
             elif "FROM shifts" in s: m.scalar_one_or_none.return_value = mock_shift
             elif "FROM attendance_logs" in s: m.scalars.return_value.all.return_value = [p_in, p_out]
             elif "FROM break_schedule_overrides" in s: m.scalars.return_value.all.return_value = []
-            elif "FROM overtime_authorizations" in s: m.scalar_one_or_none.return_value = mock_ot
-            elif "INSERT INTO attendance_summaries" in s:
-                nonlocal upserted
-                upserted = stmt.compile().params
+            elif "FROM overtime_authorizations" in s:
+                m.scalar_one_or_none.return_value = mock_ot
+                m.scalars.return_value.all.return_value = [mock_ot]
             return m
         async def commit(self): pass
         async def flush(self): pass

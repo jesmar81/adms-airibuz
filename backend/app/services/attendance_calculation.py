@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from datetime import datetime, date, time, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from typing import List, Optional, Tuple, Dict, Any
+from typing import List, Optional, Tuple, Dict, Any, Union
 import zoneinfo
 
 from app.models.summary import SummaryStatus
@@ -74,8 +74,50 @@ class AttendanceCalculationEngine:
     """
     Motor unificado de cálculo de asistencia, retardos, horas trabajadas y días pagaderos (AUD-003, AUD-008).
     Garantiza el uso exclusivo de Decimal, redondeo ROUND_HALF_UP a 4 decimales para días pagaderos,
-    y snapshots exactos en segundos enteros.
+    clasificación mixta de tiempo extraordinario (AUD-004), y snapshots exactos en segundos enteros.
     """
+
+    @classmethod
+    def calculate_overtime_split(
+        cls,
+        horas_autorizadas: Union[Decimal, float, int],
+        tipo: str = "doble",
+        accumulated_weekly_doubles: Union[Decimal, float, int] = Decimal("0.00"),
+        max_daily_doubles: Optional[Union[Decimal, float, int]] = None,
+        max_weekly_doubles: Optional[Union[Decimal, float, int]] = None,
+    ) -> Tuple[Decimal, Decimal]:
+        """
+        Clasifica las horas extras en dobles y triples según criterios mixtos (AUD-004):
+        - Límite diario: máximo de horas dobles por día (default 3.0h).
+        - Límite semanal: tope acumulado de horas dobles en la semana (default 9.0h, configurable a 12.0h).
+        - Todo excedente diario (> límite diario) o semanal (> tope semanal) se clasifica como horas triples.
+        """
+        if horas_autorizadas is None:
+            return Decimal("0.00"), Decimal("0.00")
+
+        h_aut = Decimal(str(horas_autorizadas)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if h_aut <= Decimal("0.00"):
+            return Decimal("0.00"), Decimal("0.00")
+
+        if tipo == "triple":
+            return Decimal("0.00"), h_aut
+
+        accum_doubles = Decimal(str(accumulated_weekly_doubles or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        daily_cap = Decimal(str(max_daily_doubles if max_daily_doubles is not None else "3.00")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        weekly_cap = Decimal(str(max_weekly_doubles if max_weekly_doubles is not None else "9.00")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        # 1. Candidato a dobles por límite diario
+        candidato_diario = min(h_aut, daily_cap)
+
+        # 2. Capacidad restante semanal para horas dobles
+        capacidad_semanal_restante = max(Decimal("0.00"), weekly_cap - accum_doubles)
+
+        # 3. Dobles efectivas: no exceden ni el límite diario ni la capacidad semanal
+        dobles = min(candidato_diario, capacidad_semanal_restante)
+        dobles = max(Decimal("0.00"), dobles).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+        triples = (h_aut - dobles).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return dobles, triples
 
     @classmethod
     def calculate_day(
@@ -89,6 +131,11 @@ class AttendanceCalculationEngine:
         overrides: Optional[List[BreakScheduleOverride]] = None,
         debounce_seconds: int = 60,
         replacement_permits: Optional[List[TimeReplacementPermit]] = None,
+        approved_overtime_hours: Optional[Union[Decimal, float, int]] = None,
+        approved_overtime_type: str = "doble",
+        accumulated_weekly_doubles: Union[Decimal, float, int] = Decimal("0.00"),
+        max_daily_doubles: Optional[Union[Decimal, float, int]] = None,
+        max_weekly_doubles: Optional[Union[Decimal, float, int]] = None,
     ) -> CalculationResult:
         overrides = overrides or []
         replacement_permits = replacement_permits or []
@@ -533,6 +580,22 @@ class AttendanceCalculationEngine:
             dias_pagaderos = dias_pag_raw.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
         else:
             dias_pagaderos = Decimal("1.0000")
+
+        # 6. Cálculo y Desglose Mixto de Horas Extra (AUD-004)
+        if approved_overtime_hours is not None and Decimal(str(approved_overtime_hours)) > Decimal("0.00"):
+            h_extra = Decimal(str(approved_overtime_hours)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            h_dobles, h_triples = cls.calculate_overtime_split(
+                horas_autorizadas=h_extra,
+                tipo=approved_overtime_type,
+                accumulated_weekly_doubles=accumulated_weekly_doubles,
+                max_daily_doubles=max_daily_doubles,
+                max_weekly_doubles=max_weekly_doubles,
+            )
+            horas_extra = h_extra
+            horas_extra_dobles = h_dobles
+            horas_extra_triples = h_triples
+            ot_note = f"Tiempo extra autorizado: {horas_extra}h (dobles: {horas_extra_dobles}h, triples: {horas_extra_triples}h)"
+            notes = f"{notes} | {ot_note}" if notes else ot_note
 
         return CalculationResult(
             status=status,
