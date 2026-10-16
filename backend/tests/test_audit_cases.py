@@ -449,3 +449,124 @@ async def test_audit_case_5_delete_punch_is_rejected():
         )
 
     assert exc_info.value.status_code in (400, 403, 405)
+
+
+@pytest.mark.xfail(
+    reason="BLOQUEANTE: AUD-001 convierte omisión de salida en status INCIDENCIA, que en compute_period_consolidated hoy descuenta el 100% del día pagadero (0.0). Se resolverá en AUD-003 dejando la jornada en PENDIENTE_REVISION sin descontar en automático.",
+    strict=True,
+)
+@pytest.mark.asyncio
+async def test_audit_case_blocking_a1_rebote_sin_salida_produces_zero_paid_days():
+    """
+    VERIFICACIÓN BLOQUEANTE A.1:
+    Demuestra que la interacción AUD-001 + AUD-003 requiere que no se despliegue AUD-001 solo:
+    - Un colaborador checa entrada a las 08:00:10 y rebota a las 08:00:25 (sin salida en la tarde).
+    - AUD-001 descarta el rebote y marca status = INCIDENCIA ("Omisión de checada de salida").
+    - En el consolidador actual (compute_period_consolidated), tener status = INCIDENCIA provoca
+      que no se compute día trabajado ni día pagadero (dias_pagaderos = 0.0).
+    - Se afirma el comportamiento correcto requerido (que no sea descontado en silencio a 0.0),
+      por lo que la prueba falla (xfail) demostrando el bloqueo hasta que AUD-003 implemente PENDIENTE_REVISION.
+    """
+    target_date = date(2026, 10, 20)
+    user_id = uuid.uuid4()
+    user = BiometricUser(
+        id=user_id,
+        pin="9001",
+        nombres="Carlos",
+        apellido_paterno="López",
+        is_active=True,
+    )
+
+    mock_shift = Shift(
+        id=uuid.uuid4(),
+        nombre="Turno Diurno",
+        hora_entrada=time(8, 0),
+        hora_salida=time(17, 0),
+        tolerancia_minutos=10,
+        retardo_mayor_minutos=30,
+        minutos_comida=60,
+        salida_automatica=False,
+        dias_laborales=[1, 2, 3, 4, 5],
+        is_active=True,
+    )
+
+    p1 = AttendanceLog(
+        id=uuid.uuid4(),
+        pin="9001",
+        punch_time=datetime(2026, 10, 20, 8, 0, 10, tzinfo=mx_tz),
+        status=0,
+    )
+    p2 = AttendanceLog(
+        id=uuid.uuid4(),
+        pin="9001",
+        punch_time=datetime(2026, 10, 20, 8, 0, 25, tzinfo=mx_tz),
+        status=0,
+    )
+
+    generated_summary = None
+
+    class MockWorkerSession:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def execute(self, stmt):
+            s = str(stmt)
+            m = MagicMock()
+            if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
+            elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [user]
+            elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
+            elif "FROM shifts" in s: m.scalar_one_or_none.return_value = mock_shift
+            elif "FROM attendance_logs" in s: m.scalars.return_value.all.return_value = [p1, p2]
+            elif "FROM break_schedule_overrides" in s: m.scalars.return_value.all.return_value = []
+            elif "FROM overtime_authorizations" in s: m.scalar_one_or_none.return_value = None
+            elif "INSERT INTO attendance_summaries" in s:
+                nonlocal generated_summary
+                params = stmt.compile().params
+                generated_summary = AttendanceSummary(
+                    id=uuid.uuid4(),
+                    employee_pin="9001",
+                    fecha=target_date,
+                    status=params.get("status"),
+                    entrada=params.get("entrada"),
+                    salida=params.get("salida"),
+                    horas_trabajadas=params.get("horas_trabajadas"),
+                    retardo_minutos=params.get("retardo_minutos"),
+                    notes=params.get("notes"),
+                )
+            return m
+        async def commit(self): pass
+        async def flush(self): pass
+
+    # Paso 1: Ejecutar calculate_daily_summary_async (con AUD-001)
+    with patch("app.workers.tasks.summary_calculator.AsyncWorkerSessionLocal", return_value=MockWorkerSession()):
+        await calculate_daily_summary_async(target_date, employee_pin="9001")
+
+    assert generated_summary is not None
+    assert generated_summary.status == SummaryStatus.INCIDENCIA
+
+    # Paso 2: Ejecutar consolidación de nómina para el periodo
+    period = PayrollPeriod(
+        id=uuid.uuid4(),
+        nombre="Semana 43",
+        tipo="semanal",
+        fecha_inicio=date(2026, 10, 19),
+        fecha_fin=date(2026, 10, 25),
+        status="abierto",
+    )
+
+    class MockConsolidatedSession:
+        async def execute(self, stmt):
+            s = str(stmt)
+            m = MagicMock()
+            if "FROM biometric_users" in s:
+                m.scalars.return_value.all.return_value = [user]
+            elif "FROM attendance_summaries" in s:
+                m.scalars.return_value.all.return_value = [generated_summary]
+            return m
+
+    consolidated, _, _, _ = await compute_period_consolidated(period, MockConsolidatedSession())
+    emp = consolidated[0]
+
+    # Afirmación del resultado correcto esperado con AUD-003:
+    # No debe descontar el día en automático (dias_pagaderos = 0.0) en silencio.
+    # En el código actual falla con AssertionError (0.0 == 0.0) cumpliendo el xfail:
+    assert emp.dias_pagaderos != 0.0, "Falla bloqueante: el día fue descontado a 0.0 en automático por tener incidencia"
