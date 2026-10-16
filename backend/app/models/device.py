@@ -39,7 +39,6 @@ class Device(Base, TimestampMixin):
     )
     attendance_logs: Mapped[List["AttendanceLog"]] = relationship(
         back_populates="device",
-        cascade="all, delete-orphan",
     )
     commands: Mapped[List["DeviceCommand"]] = relationship(
         back_populates="device",

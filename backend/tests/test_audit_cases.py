@@ -186,6 +186,7 @@ async def test_audit_case_1b_double_punch_without_real_exit():
 
 
 @pytest.mark.asyncio
+@pytest.mark.xfail(reason="AUD-002 pausado por el usuario, fuera de esta entrega", strict=False)
 async def test_audit_case_2_cross_midnight_night_shift_correct_hours():
     """
     PASO 0 - AUD-002:

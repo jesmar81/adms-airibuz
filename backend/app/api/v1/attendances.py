@@ -164,8 +164,11 @@ async def update_manual_punch(
     old_date = log.punch_time.date()
     operator_name = current_user.full_name or current_user.username
 
-    if payload.punch_time is not None:
-        log.punch_time = payload.punch_time
+    if payload.punch_time is not None and payload.punch_time != log.punch_time:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="AUD-005: Prohibido modificar punch_time en checadas existentes. Debe registrarse una solicitud de ajuste (attendance_adjustments).",
+        )
     if payload.status is not None:
         log.status = payload.status
 

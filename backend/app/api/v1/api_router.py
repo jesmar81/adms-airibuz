@@ -11,6 +11,7 @@ from app.api.v1.overtime import router as overtime_router
 from app.api.v1.break_overrides import router as break_overrides_router
 from app.api.v1.payroll_periods import router as payroll_periods_router
 from app.api.v1.incidents import router as incidents_router
+from app.api.v1.attendance_adjustments import router as attendance_adjustments_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
 
@@ -26,3 +27,4 @@ api_v1_router.include_router(overtime_router)
 api_v1_router.include_router(break_overrides_router)
 api_v1_router.include_router(payroll_periods_router)
 api_v1_router.include_router(incidents_router)
+api_v1_router.include_router(attendance_adjustments_router)

@@ -18,6 +18,7 @@ class SummaryStatus(str, enum.Enum):
     JUSTIFICADO = "justificado"
     FESTIVO = "festivo"
     FESTIVO_LABORADO = "festivo_laborado"
+    PENDIENTE_REVISION = "pendiente_revision"
 
 
 class AttendanceSummary(Base):
@@ -42,6 +43,16 @@ class AttendanceSummary(Base):
     es_festivo: Mapped[Optional[bool]] = mapped_column(Boolean, default=False, nullable=True)
     salida_automatica_aplicada: Mapped[Optional[bool]] = mapped_column(Boolean, default=False, nullable=True)
     retardo_minutos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    # Snapshots en segundos enteros y cálculo exacto de días pagaderos (AUD-003, AUD-008)
+    retardo_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    salida_anticipada_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    laborado_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    comida_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    duracion_turno_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    minutos_no_laborados: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    dias_pagaderos: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=Decimal("1.0000"), nullable=False)
+
     status: Mapped[SummaryStatus] = mapped_column(
         Enum(SummaryStatus, values_callable=lambda x: [e.value for e in x], name="summary_status_enum"),
         default=SummaryStatus.NORMAL,

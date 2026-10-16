@@ -13,7 +13,7 @@ class AttendanceLog(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     device_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("devices.id", ondelete="CASCADE"),
+        ForeignKey("devices.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
     )

@@ -11,6 +11,10 @@ from app.models.overtime import OvertimeAuthorization
 from app.models.break_override import BreakScheduleOverride
 from app.models.payroll_period import PayrollPeriod
 from app.models.incident import EmployeeIncident, IncidentCategory, OFFICIAL_INCIDENT_CATALOG
+from app.models.user_profile import UserProfileModel
+from app.models.adjustment import AttendanceAdjustment, AdjustmentType, AdjustmentStatus
+from app.models.shift_break_config import ShiftBreakConfig
+from app.models.time_replacement import TimeReplacementPermit
 
 __all__ = [
     "Base",
@@ -33,4 +37,10 @@ __all__ = [
     "EmployeeIncident",
     "IncidentCategory",
     "OFFICIAL_INCIDENT_CATALOG",
+    "UserProfileModel",
+    "AttendanceAdjustment",
+    "AdjustmentType",
+    "AdjustmentStatus",
+    "ShiftBreakConfig",
+    "TimeReplacementPermit",
 ]
