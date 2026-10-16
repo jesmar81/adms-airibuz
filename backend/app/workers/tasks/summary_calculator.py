@@ -18,9 +18,38 @@ from app.models.overtime import OvertimeAuthorization
 from app.models.shift import Shift, UserShift
 from app.models.summary import AttendanceSummary, SummaryStatus
 from app.models.user import BiometricUser
+from app.core.config import settings
 from app.workers.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
+
+
+def sanitize_consecutive_punches(
+    punches: list[AttendanceLog],
+    debounce_seconds: int = 60,
+) -> list[AttendanceLog]:
+    """
+    AUD-001: Trata checadas consecutivas dentro de un umbral configurable (default 60s)
+    como duplicadas/rebotes accidentales, conservando la primera checada.
+    """
+    if not punches:
+        return []
+
+    sorted_logs = sorted(punches, key=lambda p: p.punch_time)
+    sanitized: list[AttendanceLog] = [sorted_logs[0]]
+
+    for log in sorted_logs[1:]:
+        prev_log = sanitized[-1]
+        delta_sec = abs((log.punch_time - prev_log.punch_time).total_seconds())
+        if delta_sec < debounce_seconds:
+            logger.info(
+                f"AUD-001: Rebote biométrico descartado para pin={log.pin} a las {log.punch_time} "
+                f"({delta_sec:.1f}s tras checada previa a las {prev_log.punch_time})"
+            )
+            continue
+        sanitized.append(log)
+
+    return sanitized
 
 
 async def calculate_daily_summary_async(target_date: date, employee_pin: Optional[str] = None) -> None:
@@ -88,7 +117,11 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
                 .order_by(AttendanceLog.punch_time.asc())
             )
             res_logs = await db.execute(stmt_logs)
-            punches = res_logs.scalars().all()
+            raw_punches = res_logs.scalars().all()
+
+            # AUD-001: Filtrar rebotes biométricos / checadas duplicadas dentro de umbral configurable
+            debounce_sec = getattr(settings, "ATTENDANCE_DEBOUNCE_SECONDS", 60)
+            punches = sanitize_consecutive_punches(raw_punches, debounce_seconds=debounce_sec)
 
             entrada_punch = punches[0].punch_time if punches else None
             salida_punch = punches[-1].punch_time if len(punches) > 1 else None

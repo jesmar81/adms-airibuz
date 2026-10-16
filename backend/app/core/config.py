@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     # Usuario Administrador Inicial
     INITIAL_ADMIN_EMAIL: str = Field(default="admin@empresa.com", description="Email del admin inicial")
     INITIAL_ADMIN_PASSWORD: str = Field(default="PasswordSeguro123!", description="Password del admin inicial")
+    # Control de Asistencia y Checadas
+    ATTENDANCE_DEBOUNCE_SECONDS: int = Field(
+        default=60,
+        description="Umbral en segundos para descartar checadas duplicadas o rebotes biométricos consecutivos (AUD-001)",
+    )
 
     model_config = SettingsConfigDict(
         env_file=".env",
