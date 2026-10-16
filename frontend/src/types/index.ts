@@ -446,6 +446,10 @@ export interface EmployeeIncident {
   fecha_inicio: string;
   fecha_fin: string;
   dias_duracion: number;
+  dias_laborales?: number;
+  dias_naturales?: number;
+  dias_descanso?: number;
+  dias_festivos?: number;
   numero_incapacidad_imss?: string | null;
   ramo_seguro?: string | null;
   control_incapacidad?: string | null;
@@ -478,4 +482,106 @@ export interface EmployeeIncidentCreate {
   observaciones?: string | null;
   status?: string;
 }
+
+export interface IncidentDayDetail {
+  fecha: string;
+  dia_semana: number;
+  dia_nombre: string;
+  es_laboral: boolean;
+  es_descanso: boolean;
+  es_festivo: boolean;
+  concepto: 'laboral' | 'descanso' | 'festivo';
+}
+
+export interface IncidentDaysCalculationResponse {
+  biometric_user_id: string;
+  employee_pin: string;
+  employee_name?: string | null;
+  turno_nombre?: string | null;
+  dias_laborales_semana: number[];
+  fecha_inicio: string;
+  fecha_fin: string;
+  dias_totales: number;
+  dias_laborales: number;
+  dias_descanso: number;
+  dias_festivos: number;
+  dias_efectivos: number;
+  saldo_vacaciones_disponible?: number | null;
+  saldo_restante_estimado?: number | null;
+  desglose: IncidentDayDetail[];
+}
+
+// ==========================================
+// Control de Vacaciones Enterprise
+// ==========================================
+
+export interface VacationPeriodLedger {
+  numero_periodo: number;
+  fecha_inicio_periodo: string;
+  fecha_fin_periodo: string;
+  dias_derecho: number;
+  dias_disfrutados: number;
+  dias_saldo: number;
+  estado_periodo: 'vigente' | 'prescrito' | 'agotado';
+}
+
+export interface EmployeeVacationSummaryItem {
+  biometric_user_id: string;
+  employee_pin: string;
+  employee_name: string;
+  numero_trabajador?: string | null;
+  fecha_alta?: string | null;
+  antiguedad_anios: number;
+  antiguedad_meses: number;
+  antiguedad_dias: number;
+  antiguedad_texto: string;
+  dias_totales_derecho: number;
+  dias_disfrutados: number;
+  dias_pendientes: number;
+  saldo_disponible: number;
+  proximo_aniversario?: string | null;
+  dias_hasta_aniversario?: number | null;
+  salario_diario?: number | null;
+  prima_vacacional_estimada?: number | null;
+  turno_nombre?: string | null;
+  dias_laborales_semana: number[];
+  is_active: boolean;
+}
+
+export interface EmployeeVacationLedgerResponse extends EmployeeVacationSummaryItem {
+  periodos: VacationPeriodLedger[];
+  historial_vacaciones: Array<{
+    id: string;
+    fecha_inicio: string;
+    fecha_fin: string;
+    dias_duracion: number;
+    dias_laborales?: number;
+    dias_naturales?: number;
+    dias_descanso?: number;
+    dias_festivos?: number;
+    motivo: string;
+    status: string;
+    registrado_por: string;
+    aprobado_por?: string | null;
+    created_at?: string | null;
+  }>;
+}
+
+export interface CompanyVacationsSummary {
+  total_colaboradores_activos: number;
+  total_dias_disponibles_plantilla: number;
+  total_dias_disfrutados_anio: number;
+  colaboradores_vacaciones_hoy: number;
+  solicitudes_pendientes: number;
+  colaboradores_proximo_aniversario: number;
+}
+
+export interface VacationRequestCreate {
+  biometric_user_id: string;
+  fecha_inicio: string;
+  fecha_fin: string;
+  motivo: string;
+  observaciones?: string | null;
+}
+
 

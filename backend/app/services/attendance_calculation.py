@@ -234,30 +234,56 @@ class AttendanceCalculationEngine:
 
         # CASO 1: Incidencia oficial autorizada (Incapacidad, Vacaciones, Permisos, Faltas justificadas)
         if incident:
-            status = SummaryStatus.JUSTIFICADO
-            incident_id = incident.id
-            tipo_incidencia = incident.tipo_incidencia
-            numero_incapacidad_imss = incident.numero_incapacidad_imss
-            con_goce_sueldo = incident.con_goce_sueldo
+            dias_lab = shift.dias_laborales if shift and shift.dias_laborales else [1, 2, 3, 4, 5]
+            es_dia_laboral = weekday in dias_lab
 
-            if incident.tipo_incidencia == "falta_injustificada":
-                status = SummaryStatus.FALTA
+            # Las vacaciones y ausencias laborales SOLO computan en días laborales del trabajador:
+            # Los días de descanso semanal y días festivos NO se computan ni consumen vacaciones
+            if incident.tipo_incidencia == "vacaciones":
+                if not es_dia_laboral:
+                    status = SummaryStatus.DIA_LIBRE
+                    tipo_incidencia = "descanso_semanal"
+                    horas_trabajadas = Decimal("0.00")
+                    dias_pagaderos = Decimal("1.0000")
+                    notes = f"Descanso semanal durante periodo vacacional ({incident.motivo})"
+                elif holiday:
+                    status = SummaryStatus.FESTIVO
+                    tipo_incidencia = "dia_festivo"
+                    horas_trabajadas = Decimal("0.00")
+                    dias_pagaderos = Decimal("1.0000")
+                    notes = f"Día Festivo durante vacaciones: {holiday.nombre}"
+                else:
+                    status = SummaryStatus.JUSTIFICADO
+                    tipo_incidencia = "vacaciones"
+                    horas_trabajadas = Decimal("8.00")
+                    dias_pagaderos = Decimal("1.0000")
+                    notes = f"Vacaciones: {incident.motivo}"
+            elif not incident.tipo_incidencia.startswith("incapacidad") and not es_dia_laboral:
+                status = SummaryStatus.DIA_LIBRE
+                tipo_incidencia = "descanso_semanal"
                 horas_trabajadas = Decimal("0.00")
-                dias_pagaderos = Decimal("0.0000")
-                notes = f"Falta Injustificada: {incident.motivo}"
-            elif incident.tipo_incidencia.startswith("incapacidad"):
-                horas_trabajadas = Decimal("0.00")
-                dias_pagaderos = Decimal("0.0000")
-                folio = incident.numero_incapacidad_imss or "Sin Folio"
-                notes = f"Incapacidad IMSS Folio: {folio} ({incident.motivo})"
-            elif incident.tipo_incidencia == "vacaciones":
-                horas_trabajadas = Decimal("8.00")
                 dias_pagaderos = Decimal("1.0000")
-                notes = f"Vacaciones: {incident.motivo}"
+                notes = f"Descanso semanal durante {incident.tipo_incidencia.replace('_', ' ')}"
             else:
-                horas_trabajadas = Decimal("8.00") if incident.con_goce_sueldo else Decimal("0.00")
-                dias_pagaderos = Decimal("1.0000") if incident.con_goce_sueldo else Decimal("0.0000")
-                notes = f"Incidencia Justificada: {incident.tipo_incidencia.replace('_', ' ').title()} - {incident.motivo}"
+                status = SummaryStatus.JUSTIFICADO
+                tipo_incidencia = incident.tipo_incidencia
+                numero_incapacidad_imss = incident.numero_incapacidad_imss
+                con_goce_sueldo = incident.con_goce_sueldo
+
+                if incident.tipo_incidencia == "falta_injustificada":
+                    status = SummaryStatus.FALTA
+                    horas_trabajadas = Decimal("0.00")
+                    dias_pagaderos = Decimal("0.0000")
+                    notes = f"Falta Injustificada: {incident.motivo}"
+                elif incident.tipo_incidencia.startswith("incapacidad"):
+                    horas_trabajadas = Decimal("0.00")
+                    dias_pagaderos = Decimal("0.0000")
+                    folio = incident.numero_incapacidad_imss or "Sin Folio"
+                    notes = f"Incapacidad IMSS Folio: {folio} ({incident.motivo})"
+                else:
+                    horas_trabajadas = Decimal("8.00") if incident.con_goce_sueldo else Decimal("0.00")
+                    dias_pagaderos = Decimal("1.0000") if incident.con_goce_sueldo else Decimal("0.0000")
+                    notes = f"Incidencia Justificada: {incident.tipo_incidencia.replace('_', ' ').title()} - {incident.motivo}"
 
             return CalculationResult(
                 status=status,

@@ -842,7 +842,7 @@ export const PayrollPeriodsManager: React.FC = () => {
                         </TableCell>
                         <TableCell className="text-center">
                           {(emp.vacaciones && emp.vacaciones > 0) ? (
-                            <span className="text-sky-400 font-bold px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/25 cursor-help" title="Vacaciones de Ley Art. 76 LFT">
+                            <span className="text-sky-400 font-bold px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/25 cursor-help" title="Vacaciones de Ley">
                               {emp.vacaciones}d
                             </span>
                           ) : (

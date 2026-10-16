@@ -15,7 +15,9 @@ from app.schemas.incident import (
     EmployeeIncidentCreate,
     EmployeeIncidentUpdate,
     EmployeeIncidentResponse,
+    IncidentDaysCalculationResponse,
 )
+from app.services.vacation_service import calculate_incident_days_breakdown
 from app.workers.tasks.summary_calculator import calculate_daily_summary_async
 
 router = APIRouter(prefix="/incidents", tags=["Catálogo e Incidencias de Asistencia"])
@@ -31,6 +33,37 @@ async def get_incident_catalog(
     Faltas Justificadas (con/sin sueldo), Permisos, Vacaciones y Suspensiones.
     """
     return [IncidentCatalogItem(**item) for item in OFFICIAL_INCIDENT_CATALOG]
+
+
+@router.get("/calculate-days", response_model=IncidentDaysCalculationResponse)
+async def calculate_incident_days(
+    biometric_user_id: uuid.UUID = Query(..., description="ID del colaborador"),
+    fecha_inicio: date = Query(..., description="Fecha de inicio"),
+    fecha_fin: date = Query(..., description="Fecha de fin"),
+    tipo_incidencia: str = Query("vacaciones", description="Tipo de incidencia a computar"),
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Evalúa en tiempo real los días hábiles/laborales, días de descanso y festivos
+    según el horario y turno asignado al trabajador.
+    """
+    if fecha_fin < fecha_inicio:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="La fecha fin no puede ser anterior a la fecha de inicio.",
+        )
+    try:
+        breakdown = await calculate_incident_days_breakdown(
+            db=db,
+            biometric_user_id=biometric_user_id,
+            fecha_inicio=fecha_inicio,
+            fecha_fin=fecha_fin,
+            tipo_incidencia=tipo_incidencia,
+        )
+        return IncidentDaysCalculationResponse(**breakdown)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 @router.get("", response_model=List[EmployeeIncidentResponse])
@@ -92,6 +125,10 @@ async def list_incidents(
                 fecha_inicio=inc.fecha_inicio,
                 fecha_fin=inc.fecha_fin,
                 dias_duracion=inc.dias_duracion,
+                dias_laborales=getattr(inc, "dias_laborales", inc.dias_duracion),
+                dias_naturales=getattr(inc, "dias_naturales", inc.dias_duracion),
+                dias_descanso=getattr(inc, "dias_descanso", 0),
+                dias_festivos=getattr(inc, "dias_festivos", 0),
                 numero_incapacidad_imss=inc.numero_incapacidad_imss,
                 ramo_seguro=inc.ramo_seguro,
                 control_incapacidad=inc.control_incapacidad,
@@ -142,12 +179,14 @@ async def create_incident(
                 detail="El Número de Incapacidad del IMSS es obligatorio para justificar incapacidades médicas.",
             )
 
-    dias_duracion = (payload.fecha_fin - payload.fecha_inicio).days + 1
-    if dias_duracion <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La fecha fin no puede ser anterior a la fecha de inicio.",
-        )
+    breakdown = await calculate_incident_days_breakdown(
+        db=db,
+        biometric_user_id=user.id,
+        fecha_inicio=payload.fecha_inicio,
+        fecha_fin=payload.fecha_fin,
+        tipo_incidencia=payload.tipo_incidencia,
+    )
+    dias_duracion = breakdown["dias_efectivos"]
 
     # Asignar defaults del catálogo si no se especifican
     con_goce = payload.con_goce_sueldo if payload.con_goce_sueldo is not None else (cat_entry["con_goce_sueldo"] if cat_entry else False)
@@ -166,6 +205,10 @@ async def create_incident(
         fecha_inicio=payload.fecha_inicio,
         fecha_fin=payload.fecha_fin,
         dias_duracion=dias_duracion,
+        dias_laborales=breakdown["dias_laborales"],
+        dias_naturales=breakdown["dias_totales"],
+        dias_descanso=breakdown["dias_descanso"],
+        dias_festivos=breakdown["dias_festivos"],
         numero_incapacidad_imss=payload.numero_incapacidad_imss.strip() if payload.numero_incapacidad_imss else None,
         ramo_seguro=ramo_seg,
         control_incapacidad=payload.control_incapacidad,
@@ -201,6 +244,10 @@ async def create_incident(
         fecha_inicio=incident.fecha_inicio,
         fecha_fin=incident.fecha_fin,
         dias_duracion=incident.dias_duracion,
+        dias_laborales=incident.dias_laborales,
+        dias_naturales=incident.dias_naturales,
+        dias_descanso=incident.dias_descanso,
+        dias_festivos=incident.dias_festivos,
         numero_incapacidad_imss=incident.numero_incapacidad_imss,
         ramo_seguro=incident.ramo_seguro,
         control_incapacidad=incident.control_incapacidad,
@@ -283,12 +330,18 @@ async def update_incident(
         if payload.status == "aprobado" and not incident.aprobado_por:
             incident.aprobado_por = current_user.full_name or current_user.username
 
-    incident.dias_duracion = (incident.fecha_fin - incident.fecha_inicio).days + 1
-    if incident.dias_duracion <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="La fecha fin no puede ser anterior a la fecha de inicio.",
-        )
+    breakdown = await calculate_incident_days_breakdown(
+        db=db,
+        biometric_user_id=incident.biometric_user_id,
+        fecha_inicio=incident.fecha_inicio,
+        fecha_fin=incident.fecha_fin,
+        tipo_incidencia=incident.tipo_incidencia,
+    )
+    incident.dias_duracion = breakdown["dias_efectivos"]
+    incident.dias_laborales = breakdown["dias_laborales"]
+    incident.dias_naturales = breakdown["dias_totales"]
+    incident.dias_descanso = breakdown["dias_descanso"]
+    incident.dias_festivos = breakdown["dias_festivos"]
 
     await db.commit()
     await db.refresh(incident)
@@ -318,6 +371,10 @@ async def update_incident(
         fecha_inicio=incident.fecha_inicio,
         fecha_fin=incident.fecha_fin,
         dias_duracion=incident.dias_duracion,
+        dias_laborales=incident.dias_laborales,
+        dias_naturales=incident.dias_naturales,
+        dias_descanso=incident.dias_descanso,
+        dias_festivos=incident.dias_festivos,
         numero_incapacidad_imss=incident.numero_incapacidad_imss,
         ramo_seguro=incident.ramo_seguro,
         control_incapacidad=incident.control_incapacidad,

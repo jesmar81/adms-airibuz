@@ -67,11 +67,43 @@ class EmployeeIncidentUpdate(BaseModel):
     status: Optional[str] = None
 
 
+class IncidentDayDetail(BaseModel):
+    fecha: date
+    dia_semana: int  # 1=Lunes .. 7=Domingo
+    dia_nombre: str
+    es_laboral: bool
+    es_descanso: bool
+    es_festivo: bool
+    concepto: str  # 'laboral', 'descanso', 'festivo'
+
+
+class IncidentDaysCalculationResponse(BaseModel):
+    biometric_user_id: uuid.UUID
+    employee_pin: str
+    employee_name: Optional[str] = None
+    turno_nombre: Optional[str] = None
+    dias_laborales_semana: List[int]
+    fecha_inicio: date
+    fecha_fin: date
+    dias_totales: int
+    dias_laborales: int
+    dias_descanso: int
+    dias_festivos: int
+    dias_efectivos: int  # Días a descontar según la regla de la incidencia (para vacaciones = dias_laborales)
+    saldo_vacaciones_disponible: Optional[int] = None
+    saldo_restante_estimado: Optional[int] = None
+    desglose: List[IncidentDayDetail]
+
+
 class EmployeeIncidentResponse(EmployeeIncidentBase):
     id: uuid.UUID
     employee_pin: str
     employee_name: Optional[str] = None
     dias_duracion: int
+    dias_laborales: Optional[int] = 1
+    dias_naturales: Optional[int] = 1
+    dias_descanso: Optional[int] = 0
+    dias_festivos: Optional[int] = 0
     registrado_por: str
     aprobado_por: Optional[str] = None
     created_at: datetime
