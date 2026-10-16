@@ -360,3 +360,65 @@ async def test_period_close_and_exports_blocked_when_pendiente_revision():
     with pytest.raises(HTTPException) as exc_pdf:
         await export_payroll_period_batch_pdf(period_id=period_id, db=mock_db, current_user=admin_user)
     assert exc_pdf.value.status_code == 400
+
+
+def test_lunch_deducted_only_when_checkbox_checked():
+    """AUD-006: La deducción de comida solo aplica si el turno tiene marcado el checkbox comida_descontable."""
+    # 1. Turno con comida_descontable = True (marcado)
+    shift_descontable = Shift(
+        id=uuid.uuid4(),
+        nombre="Turno 6h Con Comida Descontable",
+        hora_entrada=time(8, 0),
+        hora_salida=time(14, 0),
+        tolerancia_minutos=10,
+        retardo_mayor_minutos=30,
+        minutos_comida=60,
+        comida_descontable=True,
+        dias_laborales=[1, 2, 3, 4, 5],
+    )
+    p_in = AttendanceLog(
+        id=uuid.uuid4(),
+        pin="1006",
+        punch_time=datetime(2026, 10, 19, 8, 0, tzinfo=mx_tz),
+        status=0,
+    )
+    p_out = AttendanceLog(
+        id=uuid.uuid4(),
+        pin="1006",
+        punch_time=datetime(2026, 10, 19, 14, 0, tzinfo=mx_tz),
+        status=1,
+    )
+
+    res_desc = AttendanceCalculationEngine.calculate_day(
+        target_date=date(2026, 10, 19),
+        employee_pin="1006",
+        shift=shift_descontable,
+        raw_punches=[p_in, p_out],
+    )
+    # 6h brutas - 1h comida = 5.00h netas
+    assert res_desc.horas_comida == Decimal("1.00")
+    assert res_desc.horas_trabajadas == Decimal("5.00")
+
+    # 2. Turno con comida_descontable = False (desmarcado)
+    shift_no_descontable = Shift(
+        id=uuid.uuid4(),
+        nombre="Turno 6h Sin Deducción Comida",
+        hora_entrada=time(8, 0),
+        hora_salida=time(14, 0),
+        tolerancia_minutos=10,
+        retardo_mayor_minutos=30,
+        minutos_comida=60,
+        comida_descontable=False,
+        dias_laborales=[1, 2, 3, 4, 5],
+    )
+
+    res_no_desc = AttendanceCalculationEngine.calculate_day(
+        target_date=date(2026, 10, 19),
+        employee_pin="1006",
+        shift=shift_no_descontable,
+        raw_punches=[p_in, p_out],
+    )
+    # Sin descuento de comida: 6h brutas = 6.00h netas trabajadas
+    assert res_no_desc.horas_comida == Decimal("0.00")
+    assert res_no_desc.horas_trabajadas == Decimal("6.00")
+

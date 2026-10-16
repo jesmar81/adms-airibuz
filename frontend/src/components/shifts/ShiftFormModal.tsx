@@ -40,6 +40,7 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
   const [horaInicioComida, setHoraInicioComida] = useState('13:00');
   const [horaFinComida, setHoraFinComida] = useState('14:00');
   const [minutosComida, setMinutosComida] = useState(60);
+  const [comidaDescontable, setComidaDescontable] = useState(true);
   const [salidaAutomatica, setSalidaAutomatica] = useState(false);
 
   // Horario de descanso / picnic breve (ej. 11:00 a 11:10)
@@ -64,6 +65,7 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
       setHoraInicioComida(shiftToEdit.hora_inicio_comida ? shiftToEdit.hora_inicio_comida.substring(0, 5) : '13:00');
       setHoraFinComida(shiftToEdit.hora_fin_comida ? shiftToEdit.hora_fin_comida.substring(0, 5) : '14:00');
       setMinutosComida(shiftToEdit.minutos_comida ?? 60);
+      setComidaDescontable(shiftToEdit.comida_descontable ?? true);
       setSalidaAutomatica(Boolean(shiftToEdit.salida_automatica));
       setHoraInicioPicnic(shiftToEdit.hora_inicio_picnic ? shiftToEdit.hora_inicio_picnic.substring(0, 5) : '11:00');
       setHoraFinPicnic(shiftToEdit.hora_fin_picnic ? shiftToEdit.hora_fin_picnic.substring(0, 5) : '11:10');
@@ -80,6 +82,7 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
       setHoraInicioComida('13:00');
       setHoraFinComida('14:00');
       setMinutosComida(60);
+      setComidaDescontable(true);
       setSalidaAutomatica(false);
       setHoraInicioPicnic('11:00');
       setHoraFinPicnic('11:10');
@@ -153,6 +156,7 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
         hora_inicio_comida: horaInicioComida ? `${horaInicioComida}:00` : null,
         hora_fin_comida: horaFinComida ? `${horaFinComida}:00` : null,
         minutos_comida: Number(minutosComida) || 60,
+        comida_descontable: comidaDescontable,
         salida_automatica: salidaAutomatica,
         hora_inicio_picnic: horaInicioPicnic ? `${horaInicioPicnic}:00` : null,
         hora_fin_picnic: horaFinPicnic ? `${horaFinPicnic}:00` : null,
@@ -278,6 +282,18 @@ export const ShiftFormModal: React.FC<ShiftFormModalProps> = ({
                 />
               </div>
             </div>
+
+            <label className="flex items-center gap-2 pt-1 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={comidaDescontable}
+                onChange={e => setComidaDescontable(e.target.checked)}
+                className="rounded border-border text-primary focus:ring-primary/30"
+              />
+              <span className="text-xs text-foreground font-medium">
+                Descontar tiempo de comida de la jornada laboral
+              </span>
+            </label>
           </div>
 
           {/* Horario de Descanso / Picnic */}

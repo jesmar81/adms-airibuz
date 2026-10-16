@@ -29,6 +29,7 @@ class ShiftBase(BaseModel):
     hora_inicio_comida: Optional[time] = None
     hora_fin_comida: Optional[time] = None
     minutos_comida: Optional[int] = 60
+    comida_descontable: Optional[bool] = True
     salida_automatica: Optional[bool] = False
     hora_inicio_picnic: Optional[time] = None
     hora_fin_picnic: Optional[time] = None
@@ -52,6 +53,7 @@ class ShiftUpdate(BaseModel):
     hora_inicio_comida: Optional[time] = None
     hora_fin_comida: Optional[time] = None
     minutos_comida: Optional[int] = None
+    comida_descontable: Optional[bool] = None
     salida_automatica: Optional[bool] = None
     hora_inicio_picnic: Optional[time] = None
     hora_fin_picnic: Optional[time] = None

@@ -21,6 +21,7 @@ class Shift(Base, TimestampMixin):
     hora_inicio_comida: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
     hora_fin_comida: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
     minutos_comida: Mapped[int] = mapped_column(Integer, default=60, nullable=True)
+    comida_descontable: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true', nullable=False)
     salida_automatica: Mapped[bool] = mapped_column(Boolean, default=False, nullable=True)
 
     # Horario de descanso / picnic breve (editable)

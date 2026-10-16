@@ -123,6 +123,10 @@ class AttendanceCalculationEngine:
         weekday = target_date.isoweekday()  # 1=Lunes .. 7=Domingo
 
         # Overrides de horario de comida y descansos
+        comida_desc = getattr(shift, "comida_descontable", True) if shift else True
+        if comida_desc is None:
+            comida_desc = True
+
         override_comida = next((o for o in overrides if o.tipo == "comida"), None)
         if override_comida:
             minutos_c = override_comida.minutos_autorizados or 60
@@ -130,7 +134,7 @@ class AttendanceCalculationEngine:
             horas_comida = (Decimal(comida_sec) / Decimal("3600")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             c_str = f"Comida autorizada {override_comida.hora_inicio_autorizada.strftime('%H:%M')}-{override_comida.hora_fin_autorizada.strftime('%H:%M')} por {override_comida.autorizado_por}"
             notes = f"{notes} | {c_str}" if notes else c_str
-        elif shift and shift.minutos_comida:
+        elif shift and comida_desc and shift.minutos_comida:
             comida_sec = shift.minutos_comida * 60
             horas_comida = (Decimal(comida_sec) / Decimal("3600")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 

@@ -123,6 +123,7 @@ export interface Shift {
   hora_inicio_comida?: string | null;
   hora_fin_comida?: string | null;
   minutos_comida?: number | null;
+  comida_descontable?: boolean;
   salida_automatica?: boolean;
   hora_inicio_picnic?: string | null;
   hora_fin_picnic?: string | null;
