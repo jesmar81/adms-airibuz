@@ -200,19 +200,17 @@ async def delete_punch(
     current_user: UserProfile = Depends(get_current_user),
 ):
     """
-    AUD-005: El borrado físico de checadas en AttendanceLog está estrictamente prohibido
-    conforme a los Arts. 784, 804 y 805 de la Ley Federal del Trabajo (preservación de la
-    carga de la prueba patronal e inmutabilidad de registros).
-    Cualquier corrección o anulación debe realizarse mediante ajustes auditados
+    AUD-005: El borrado físico de checadas en AttendanceLog está prohibido para preservar
+    la inmutabilidad del registro de asistencia.
+    Cualquier corrección o anulación debe realizarse mediante un ajuste auditado
     (AttendanceAdjustment) con usuario, fecha y motivo, conservando el registro original.
     """
     from fastapi import HTTPException, status
     raise HTTPException(
         status_code=status.HTTP_405_METHOD_NOT_ALLOWED,
         detail=(
-            "Operación rechazada: El borrado físico de checadas biométricas está estrictamente "
-            "prohibido conforme a los Arts. 784, 804 y 805 de la Ley Federal del Trabajo. "
-            "Para corregir una checada debe registrarse un ajuste auditado (AttendanceAdjustment) "
-            "con usuario, fecha y motivo, preservando el registro original."
+            "Operación no permitida: El borrado físico de checadas biométricas no está permitido. "
+            "Para corregir o anular una checada debe registrarse un ajuste auditado "
+            "(AttendanceAdjustment) con usuario, fecha y motivo, preservando el registro original."
         ),
     )
