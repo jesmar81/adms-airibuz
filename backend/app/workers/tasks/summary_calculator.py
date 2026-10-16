@@ -77,9 +77,18 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
                 res_def = await db.execute(stmt_def_shift)
                 shift = res_def.scalar_one_or_none()
 
-            # Obtener checadas del día (desde 00:00 hasta 23:59:59 en zona horaria de México)
-            start_dt = datetime.combine(target_date, datetime.min.time()).replace(tzinfo=mx_tz)
-            end_dt = datetime.combine(target_date, datetime.max.time()).replace(tzinfo=mx_tz)
+            # Obtener checadas del día (en zona horaria de México)
+            # Para turnos regulares: [00:00:00, 23:59:59] de target_date
+            # Para turnos nocturnos con cruce de medianoche (AUD-002):
+            # Se asigna toda la jornada al Día 1 y se busca la salida al día siguiente
+            if shift and shift.hora_salida <= shift.hora_entrada:
+                shift_in_dt = datetime.combine(target_date, shift.hora_entrada).replace(tzinfo=mx_tz)
+                start_dt = shift_in_dt - timedelta(hours=4)
+                shift_out_dt = datetime.combine(target_date + timedelta(days=1), shift.hora_salida).replace(tzinfo=mx_tz)
+                end_dt = shift_out_dt + timedelta(hours=4)
+            else:
+                start_dt = datetime.combine(target_date, datetime.min.time()).replace(tzinfo=mx_tz)
+                end_dt = datetime.combine(target_date, datetime.max.time()).replace(tzinfo=mx_tz)
 
             stmt_logs = (
                 select(AttendanceLog)
@@ -156,7 +165,9 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
 
             # Detección de posible tiempo extra: checada manual posterior a fin de turno + tolerancia
             if shift and calc_res.salida:
-                shift_salida_dt = datetime.combine(target_date, shift.hora_salida).replace(tzinfo=mx_tz)
+                cruza_medianoche = bool(shift.hora_salida <= shift.hora_entrada)
+                fecha_salida_prog = target_date + timedelta(days=1) if cruza_medianoche else target_date
+                shift_salida_dt = datetime.combine(fecha_salida_prog, shift.hora_salida).replace(tzinfo=mx_tz)
                 salida_dt = calc_res.salida.astimezone(mx_tz) if calc_res.salida.tzinfo else calc_res.salida.replace(tzinfo=mx_tz)
                 if salida_dt > shift_salida_dt + timedelta(minutes=shift.tolerancia_minutos):
                     extra_sec = (salida_dt - shift_salida_dt).total_seconds()

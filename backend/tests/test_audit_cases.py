@@ -186,7 +186,6 @@ async def test_audit_case_1b_double_punch_without_real_exit():
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="AUD-002 pausado por el usuario, fuera de esta entrega", strict=False)
 async def test_audit_case_2_cross_midnight_night_shift_correct_hours():
     """
     PASO 0 - AUD-002:
@@ -269,6 +268,45 @@ async def test_audit_case_2_cross_midnight_night_shift_correct_hours():
     assert upserted_day1.get("salida") == datetime(2026, 10, 22, 6, 0, 0, tzinfo=mx_tz)
     assert upserted_day1.get("horas_trabajadas") >= Decimal("7.00")
     assert upserted_day1.get("status") == SummaryStatus.NORMAL
+
+    # Paso 2: Ejecutar Día 2 (2026-10-22) y verificar que la salida de las 06:00 NO genere retardo falso
+    target_date_day2 = date(2026, 10, 22)
+    upserted_day2 = {}
+
+    class MockSessionDay2:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        async def execute(self, stmt):
+            s = str(stmt)
+            m = MagicMock()
+            if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
+            elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
+            elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
+            elif "FROM shifts" in s: m.scalar_one_or_none.return_value = mock_night_shift
+            elif "FROM attendance_logs" in s:
+                params = stmt.compile().params
+                res_logs = []
+                for p in [p_in, p_out]:
+                    if "punch_time_1" in params and p.punch_time < params["punch_time_1"]:
+                        continue
+                    if "punch_time_2" in params and p.punch_time > params["punch_time_2"]:
+                        continue
+                    res_logs.append(p)
+                m.scalars.return_value.all.return_value = res_logs
+            elif "FROM break_schedule_overrides" in s: m.scalars.return_value.all.return_value = []
+            elif "FROM overtime_authorizations" in s: m.scalar_one_or_none.return_value = None
+            elif "INSERT INTO attendance_summaries" in s:
+                nonlocal upserted_day2
+                upserted_day2 = stmt.compile().params
+            return m
+        async def commit(self): pass
+        async def flush(self): pass
+
+    with patch("app.workers.tasks.summary_calculator.AsyncWorkerSessionLocal", return_value=MockSessionDay2()):
+        await calculate_daily_summary_async(target_date_day2, employee_pin="9002")
+
+    # En Día 2, la salida de las 06:00 no debe tomarse como una entrada con retardo falso de 8 horas:
+    assert upserted_day2.get("retardo_minutos") == 0
 
 
 @pytest.mark.asyncio

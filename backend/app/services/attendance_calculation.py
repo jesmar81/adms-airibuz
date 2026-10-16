@@ -350,9 +350,11 @@ class AttendanceCalculationEngine:
         dias_lab = shift.dias_laborales or [1, 2, 3, 4, 5]
         es_dia_laboral = weekday in dias_lab
 
-        # Duración programada del turno
+        # Duración programada del turno (soporte cruce de medianoche AUD-002)
+        cruza_medianoche = bool(shift and shift.hora_salida <= shift.hora_entrada)
         shift_entrada_dt = datetime.combine(target_date, shift.hora_entrada).replace(tzinfo=mx_tz)
-        shift_salida_dt = datetime.combine(target_date, shift.hora_salida).replace(tzinfo=mx_tz)
+        fecha_salida_programada = target_date + timedelta(days=1) if cruza_medianoche else target_date
+        shift_salida_dt = datetime.combine(fecha_salida_programada, shift.hora_salida).replace(tzinfo=mx_tz)
         duracion_turno_sec = max(0, int((shift_salida_dt - shift_entrada_dt).total_seconds()))
         duracion_turno_min = duracion_turno_sec // 60
 
@@ -429,7 +431,7 @@ class AttendanceCalculationEngine:
             if shift.salida_automatica:
                 # Salida automática permitida en el turno
                 # Normalizar siempre en timezone de Mexico City
-                salida_punch_dt = datetime.combine(target_date, shift.hora_salida).replace(tzinfo=mx_tz)
+                salida_punch_dt = datetime.combine(fecha_salida_programada, shift.hora_salida).replace(tzinfo=mx_tz)
                 salida_automatica_aplicada = True
                 notes = "Salida automática según horario del turno"
                 entrada_dt = entrada_punch.punch_time.astimezone(mx_tz)
