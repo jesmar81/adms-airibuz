@@ -47,8 +47,13 @@ def _build_employee_story(
 
     # Mapas por fecha
     summaries_by_date = {s.fecha: s for s in emp_summaries}
+    from app.workers.tasks.summary_calculator import sanitize_consecutive_punches
+    from app.core.config import settings
+    debounce_sec = getattr(settings, "ATTENDANCE_DEBOUNCE_SECONDS", 60)
+    sanitized_logs = sanitize_consecutive_punches(emp_logs, debounce_seconds=debounce_sec)
+
     logs_by_date: Dict[date, List[AttendanceLog]] = {}
-    for log in emp_logs:
+    for log in sanitized_logs:
         log_date = log.punch_time.date()
         logs_by_date.setdefault(log_date, []).append(log)
 
@@ -106,7 +111,7 @@ def _build_employee_story(
         [
             Paragraph(
                 "<b>ADMS AIRIBUZ SISTEMA DE CONTROL DE ASISTENCIA</b><br/>"
-                "<font size=7 color='#64748b'>Tarjeta Checadora Oficial y Constancia de Jornada Laboral (LFT Art. 784, 804 y 805)</font>",
+                "<font size=7 color='#64748b'>Tarjeta Checadora Oficial y Constancia de Asistencia</font>",
                 title_style,
             ),
             Paragraph(
@@ -251,7 +256,7 @@ def _build_employee_story(
                 status_desc = f"<font color='#d97706'><b>Incapacidad IMSS [{ramo}] (Folio: {folio})</b></font>"
             elif t_inc == "vacaciones":
                 total_d_trab += 1
-                status_desc = "<font color='#0284c7'><b>Vacaciones (Art. 76 LFT)</b></font>"
+                status_desc = "<font color='#0284c7'><b>Vacaciones</b></font>"
             elif t_inc == "falta_injustificada":
                 total_faltas += 1
                 status_desc = "<font color='#dc2626'><b>Falta Injustificada</b></font>"
@@ -277,17 +282,17 @@ def _build_employee_story(
                 status_desc = f"<font color='#d97706'><b>Retardo (+{ret_m} min)</b></font>"
         elif status_raw == "festivo":
             total_d_fest += 1
-            status_desc = "<font color='#2563eb'><b>Día Festivo Ley (Art. 74 LFT)</b></font>"
+            status_desc = "<font color='#2563eb'><b>Día Festivo Oficial</b></font>"
         elif status_raw == "festivo_laborado":
             total_d_fest += 1
             total_d_trab += 1
-            status_desc = "<font color='#7c3aed'><b>Festivo Laborado (Art. 75 LFT 3x)</b></font>"
+            status_desc = "<font color='#7c3aed'><b>Festivo Laborado</b></font>"
         elif status_raw == "falta":
             total_faltas += 1
             status_desc = "<font color='#dc2626'><b>Falta Injustificada</b></font>"
         elif status_raw == "dia_libre":
             total_d_desc += 1
-            status_desc = "<font color='#64748b'>Descanso Semanal (Art. 69 LFT)</font>"
+            status_desc = "<font color='#64748b'>Descanso Semanal</font>"
         else:
             status_desc = f"<font color='#475569'>{status_raw.capitalize()}</font>"
 

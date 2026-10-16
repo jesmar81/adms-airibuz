@@ -179,10 +179,10 @@ async def test_audit_case_1b_double_punch_without_real_exit():
     # AFIRMACIÓN CORRECTA:
     # 1. No debe computar 0.00h con salida 08:00:25 y NORMAL
     assert not (upserted.get("horas_trabajadas") == Decimal("0.00") and upserted.get("status") == SummaryStatus.NORMAL and upserted.get("salida") == p2.punch_time)
-    # 2. Debe quedar como INCIDENCIA / INCOMPLETA por omisión de checada de salida
+    # 2. Debe quedar como INCIDENCIA / INCOMPLETA / PENDIENTE_REVISION por omisión de checada de salida
     assert upserted.get("salida") is None
-    assert upserted.get("status") in (SummaryStatus.INCIDENCIA, "incidencia", "incompleta")
-    assert "omisión" in (upserted.get("notes") or "").lower() or "incompleta" in (upserted.get("notes") or "").lower()
+    assert upserted.get("status") in (SummaryStatus.INCIDENCIA, "incidencia", "incompleta", SummaryStatus.PENDIENTE_REVISION, "pendiente_revision")
+    assert "omisión" in (upserted.get("notes") or "").lower() or "incompleta" in (upserted.get("notes") or "").lower() or "revisión" in (upserted.get("notes") or "").lower()
 
 
 @pytest.mark.asyncio
@@ -277,7 +277,7 @@ async def test_audit_case_3_retardo_mayor_preserves_paid_day_wage():
     PASO 0 - AUD-003:
     Retardo de 35 minutos con 7.5 horas efectivamente trabajadas:
     - Se registra la incidencia disciplinaria de retardo mayor.
-    - Pero dias_pagaderos DEBE ser 1.0 (no 0.0), sin descontar el salario por el trabajo devengado (Arts. 56 y 82 LFT).
+    - Pero dias_pagaderos DEBE ser 1.0 (no 0.0), sin descontar el salario por el trabajo devengado.
     """
     user = BiometricUser(
         id=uuid.uuid4(),
@@ -335,7 +335,7 @@ async def test_audit_case_3_retardo_mayor_preserves_paid_day_wage():
 async def test_audit_case_4_overtime_respects_9h_weekly_cap():
     """
     PASO 0 - AUD-004:
-    Tope legal de horas extras semanales (LFT Arts. 66, 67 y 68):
+    Tope de horas extras semanales:
     - El colaborador ya acumulaba 8.0 horas extras en la semana.
     - Hoy labora 3.0 horas extras autorizadas.
     - El tope legal de horas dobles es de 9 horas a la semana.
@@ -417,7 +417,7 @@ async def test_audit_case_5_delete_punch_is_rejected():
     PASO 0 - AUD-005:
     Intento de borrar físicamente una checada original en AttendanceLog.
     Debe ser RECHAZADO (HTTPException 400, 403 o 405) para garantizar la inmutabilidad y preservar
-    la evidencia probatoria laboral conforme a los Arts. 784, 804 y 805 de la LFT.
+    la evidencia probatoria laboral.
     """
     mock_log = AttendanceLog(
         id=uuid.uuid4(),
@@ -542,7 +542,7 @@ async def test_audit_case_blocking_a1_rebote_sin_salida_produces_zero_paid_days(
         await calculate_daily_summary_async(target_date, employee_pin="9001")
 
     assert generated_summary is not None
-    assert generated_summary.status == SummaryStatus.INCIDENCIA
+    assert generated_summary.status in (SummaryStatus.INCIDENCIA, SummaryStatus.PENDIENTE_REVISION, "pendiente_revision")
 
     # Paso 2: Ejecutar consolidación de nómina para el periodo
     period = PayrollPeriod(

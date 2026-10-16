@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
@@ -8,8 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_user, get_db
+from app.core.config import settings
 from app.models.payroll_period import PayrollPeriod
-from app.models.summary import AttendanceSummary
+from app.models.summary import AttendanceSummary, SummaryStatus
 from app.models.user import BiometricUser
 from app.schemas.auth import UserProfile
 from app.schemas.payroll_period import (
@@ -18,6 +19,7 @@ from app.schemas.payroll_period import (
     PayrollEmployeeConsolidated,
     PayrollPeriodDetailResponse,
 )
+from app.workers.tasks.summary_calculator import sanitize_consecutive_punches
 from app.services.payroll_exporter import (
     generate_contpaqi_incidencias_layout,
     generate_aspel_noi_layout,
@@ -116,6 +118,11 @@ async def compute_period_consolidated(
                     incidencias += 1
             elif st == "incidencia":
                 incidencias += 1
+                # AUD-003: Si el empleado tiene horas trabajadas devengadas (ej. retardo mayor), cuenta como día trabajado
+                if s.horas_trabajadas and float(s.horas_trabajadas) > 0:
+                    d_trab += 1
+            elif st == "pendiente_revision":
+                incidencias += 1
 
             if s.retardo_minutos and s.retardo_minutos > 0:
                 retardos += 1
@@ -126,14 +133,18 @@ async def compute_period_consolidated(
             h_dobles += float(s.horas_extra_dobles or 0)
             h_triples += float(s.horas_extra_triples or 0)
 
-        # Días pagaderos = días laborados ordinarios + días de descanso semanal + festivos con goce + incidencias con goce
-        d_pag_incidencias = vacaciones
-        for s in emp_sums:
-            st = s.status.value if hasattr(s.status, "value") else str(s.status)
-            if st == "justificado" and s.con_goce_sueldo and s.tipo_incidencia != "vacaciones":
-                d_pag_incidencias += 1
-
-        d_pagaderos = float(d_trab + d_desc + d_fest + d_pag_incidencias)
+        # AUD-003: Días pagaderos = suma exacta de dias_pagaderos de cada resumen si existe
+        has_summary_pagaderos = any(getattr(s, "dias_pagaderos", None) is not None for s in emp_sums)
+        if has_summary_pagaderos:
+            d_pag_dec = sum(Decimal(str(getattr(s, "dias_pagaderos", 0) or 0)) for s in emp_sums)
+            d_pagaderos = float(d_pag_dec.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+        else:
+            d_pag_incidencias = vacaciones
+            for s in emp_sums:
+                st = s.status.value if hasattr(s.status, "value") else str(s.status)
+                if st == "justificado" and s.con_goce_sueldo and s.tipo_incidencia != "vacaciones":
+                    d_pag_incidencias += 1
+            d_pagaderos = float(d_trab + d_desc + d_fest + d_pag_incidencias)
 
         total_hrs_trabajadas += h_trab
         total_hrs_dobles += h_dobles
@@ -175,9 +186,13 @@ async def compute_period_consolidated(
                 horas_comida_total=round(h_com, 2),
                 horas_extra_dobles_total=round(h_dobles, 2),
                 horas_extra_triples_total=round(h_triples, 2),
-                dias_pagaderos=round(d_pagaderos, 1),
+                dias_pagaderos=round(d_pagaderos, 4) if d_pagaderos % 1 != 0 else round(d_pagaderos, 1),
             )
         )
+
+    total_jornadas_pendientes = sum(
+        1 for s in summaries if (getattr(s, "status", None) == SummaryStatus.PENDIENTE_REVISION or str(getattr(s, "status", "")) == "pendiente_revision")
+    )
 
     totales = {
         "total_colaboradores": len(employees_consolidated),
@@ -190,6 +205,7 @@ async def compute_period_consolidated(
         "total_vacaciones": sum(e.vacaciones for e in employees_consolidated),
         "total_faltas_justificadas": sum(e.faltas_justificadas for e in employees_consolidated),
         "total_permisos": sum(e.permisos for e in employees_consolidated),
+        "jornadas_pendientes": total_jornadas_pendientes,
     }
 
     return employees_consolidated, summaries, users_map, totales
@@ -262,10 +278,20 @@ async def close_payroll_period(
 ):
     """
     Cierra y bloquea oficialmente el periodo de nómina para auditoría.
+    Bloquea el cierre si existen jornadas pendientes de revisión (AUD-003).
     """
     period = await db.get(PayrollPeriod, period_id)
     if not period:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Periodo no encontrado.")
+
+    # Validar que no existan jornadas pendientes de revisión (omisión de salida sin auto-exit)
+    _, _, _, totales = await compute_period_consolidated(period, db)
+    pendientes = totales.get("jornadas_pendientes", 0)
+    if pendientes > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se puede cerrar el periodo de nómina porque existen {pendientes} jornada(s) pendiente(s) de revisión (omisión de checadas de salida). Deben resolverse mediante solicitudes de ajuste antes del cierre.",
+        )
 
     period.status = "cerrado"
     period.cerrado_por = current_user.full_name or current_user.username
@@ -326,7 +352,14 @@ async def export_contpaqi_layout(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Periodo no encontrado.")
 
     period_resp = PayrollPeriodResponse.model_validate(period)
-    _, summaries, users_map, _ = await compute_period_consolidated(period, db)
+    _, summaries, users_map, totales = await compute_period_consolidated(period, db)
+
+    pendientes = totales.get("jornadas_pendientes", 0)
+    if pendientes > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se puede exportar el layout de incidencias porque existen {pendientes} jornada(s) pendiente(s) de revisión.",
+        )
 
     content = generate_contpaqi_incidencias_layout(period_resp, summaries, users_map)
     clean_name = period.nombre.replace(" ", "_").replace("/", "-")
@@ -350,7 +383,14 @@ async def export_aspel_noi_layout(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Periodo no encontrado.")
 
     period_resp = PayrollPeriodResponse.model_validate(period)
-    _, summaries, users_map, _ = await compute_period_consolidated(period, db)
+    _, summaries, users_map, totales = await compute_period_consolidated(period, db)
+
+    pendientes = totales.get("jornadas_pendientes", 0)
+    if pendientes > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se puede exportar el layout de Aspel NOI porque existen {pendientes} jornada(s) pendiente(s) de revisión.",
+        )
 
     content = generate_aspel_noi_layout(period_resp, summaries, users_map)
     clean_name = period.nombre.replace(" ", "_").replace("/", "-")
@@ -374,7 +414,14 @@ async def export_prenomina_excel(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Periodo no encontrado.")
 
     period_resp = PayrollPeriodResponse.model_validate(period)
-    employees, _, _, _ = await compute_period_consolidated(period, db)
+    employees, _, _, totales = await compute_period_consolidated(period, db)
+
+    pendientes = totales.get("jornadas_pendientes", 0)
+    if pendientes > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se puede exportar la pre-nómina porque existen {pendientes} jornada(s) pendiente(s) de revisión.",
+        )
 
     content = generate_prenomina_excel_csv(period_resp, employees)
     clean_name = period.nombre.replace(" ", "_").replace("/", "-")
@@ -440,7 +487,9 @@ async def export_employee_attendance_pdf(
         .order_by(AttendanceLog.punch_time.asc())
     )
     res_logs = await db.execute(stmt_logs)
-    logs = res_logs.scalars().all()
+    raw_logs = res_logs.scalars().all()
+    debounce_sec = getattr(settings, "ATTENDANCE_DEBOUNCE_SECONDS", 60)
+    logs = sanitize_consecutive_punches(raw_logs, debounce_seconds=debounce_sec)
 
     period_resp = PayrollPeriodResponse.model_validate(period)
     pdf_bytes = generate_employee_attendance_pdf(period_resp, user, summaries, logs)
@@ -470,6 +519,15 @@ async def export_payroll_period_batch_pdf(
     period = await db.get(PayrollPeriod, period_id)
     if not period:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Periodo no encontrado.")
+
+    # Validar que no existan jornadas pendientes de revisión (AUD-003)
+    _, _, _, totales = await compute_period_consolidated(period, db)
+    pendientes = totales.get("jornadas_pendientes", 0)
+    if pendientes > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No se puede exportar el expediente en PDF porque existen {pendientes} jornada(s) pendiente(s) de revisión.",
+        )
 
     # 1. Obtener todos los colaboradores
     stmt_users = select(BiometricUser).order_by(BiometricUser.pin.asc())
@@ -503,7 +561,9 @@ async def export_payroll_period_batch_pdf(
         .order_by(AttendanceLog.punch_time.asc())
     )
     res_logs = await db.execute(stmt_logs)
-    logs = res_logs.scalars().all()
+    raw_logs = res_logs.scalars().all()
+    debounce_sec = getattr(settings, "ATTENDANCE_DEBOUNCE_SECONDS", 60)
+    logs = sanitize_consecutive_punches(raw_logs, debounce_seconds=debounce_sec)
 
     period_resp = PayrollPeriodResponse.model_validate(period)
     pdf_bytes = generate_payroll_period_batch_pdf(period_resp, users, summaries, logs)

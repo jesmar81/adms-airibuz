@@ -153,6 +153,10 @@ def test_payroll_period_crud_endpoints(client: TestClient, supervisor_user):
     mock_db.commit = AsyncMock()
     mock_db.refresh = AsyncMock()
 
+    mock_res = MagicMock()
+    mock_res.scalars.return_value.all.return_value = []
+    mock_db.execute = AsyncMock(return_value=mock_res)
+
     app.dependency_overrides[get_db] = lambda: mock_db
     app.dependency_overrides[get_current_user] = lambda: supervisor_user
 

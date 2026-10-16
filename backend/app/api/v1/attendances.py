@@ -67,6 +67,31 @@ async def list_attendances(
     logs_res = await db.execute(stmt)
     rows = logs_res.all()
 
+    # AUD-001 & AUD-005: Determinar banderas is_bounce_discarded y has_adjustment
+    from app.core.config import settings
+    from app.models.adjustment import AttendanceAdjustment
+
+    debounce_sec = getattr(settings, "ATTENDANCE_DEBOUNCE_SECONDS", 60)
+    sorted_page_logs = sorted(rows, key=lambda r: (r[0].pin, r[0].punch_time))
+    discarded_ids = set()
+    for i in range(1, len(sorted_page_logs)):
+        curr_log = sorted_page_logs[i][0]
+        prev_log = sorted_page_logs[i - 1][0]
+        if curr_log.pin == prev_log.pin:
+            delta_sec = abs((curr_log.punch_time - prev_log.punch_time).total_seconds())
+            if delta_sec < debounce_sec:
+                discarded_ids.add(curr_log.id)
+
+    log_ids = [log.id for log, _, _, _ in rows]
+    adjusted_log_ids = set()
+    if log_ids:
+        stmt_adj = select(AttendanceAdjustment.attendance_log_id).where(
+            AttendanceAdjustment.attendance_log_id.in_(log_ids),
+            AttendanceAdjustment.status == "aprobado",
+        )
+        res_adj = await db.execute(stmt_adj)
+        adjusted_log_ids = set(res_adj.scalars().all())
+
     items = []
     for log, dev_alias, user_name, user_photo in rows:
         items.append(
@@ -85,6 +110,8 @@ async def list_attendances(
                 "is_manual": log.is_manual,
                 "manual_reason": log.manual_reason,
                 "operator": log.operator,
+                "is_bounce_discarded": log.id in discarded_ids,
+                "has_adjustment": log.id in adjusted_log_ids,
             }
         )
 
