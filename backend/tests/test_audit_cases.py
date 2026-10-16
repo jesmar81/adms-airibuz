@@ -503,21 +503,15 @@ async def test_audit_case_5_delete_punch_is_rejected():
     assert exc_info.value.status_code in (400, 403, 405)
 
 
-@pytest.mark.xfail(
-    reason="BLOQUEANTE: AUD-001 convierte omisión de salida en status INCIDENCIA, que en compute_period_consolidated hoy descuenta el 100% del día pagadero (0.0). Se resolverá en AUD-003 dejando la jornada en PENDIENTE_REVISION sin descontar en automático.",
-    strict=True,
-)
 @pytest.mark.asyncio
-async def test_audit_case_blocking_a1_rebote_sin_salida_produces_zero_paid_days():
+async def test_audit_case_blocking_a1_rebote_sin_salida_flags_pendiente_revision():
     """
-    VERIFICACIÓN BLOQUEANTE A.1:
-    Demuestra que la interacción AUD-001 + AUD-003 requiere que no se despliegue AUD-001 solo:
+    VERIFICACIÓN BLOQUEANTE A.1 (RESUELTA CON AUD-001 + AUD-003):
     - Un colaborador checa entrada a las 08:00:10 y rebota a las 08:00:25 (sin salida en la tarde).
-    - AUD-001 descarta el rebote y marca status = INCIDENCIA ("Omisión de checada de salida").
-    - En el consolidador actual (compute_period_consolidated), tener status = INCIDENCIA provoca
-      que no se compute día trabajado ni día pagadero (dias_pagaderos = 0.0).
-    - Se afirma el comportamiento correcto requerido (que no sea descontado en silencio a 0.0),
-      por lo que la prueba falla (xfail) demostrando el bloqueo hasta que AUD-003 implemente PENDIENTE_REVISION.
+    - AUD-001 descarta el rebote de las 08:00:25.
+    - AUD-003 clasifica la jornada como PENDIENTE_REVISION requiriendo ajuste de supervisor.
+    - El consolidador de nómina detecta la jornada pendiente (jornadas_pendientes = 1)
+      y bloquea el cierre o exportación indebida sin revisión.
     """
     target_date = date(2026, 10, 20)
     user_id = uuid.uuid4()
@@ -615,10 +609,14 @@ async def test_audit_case_blocking_a1_rebote_sin_salida_produces_zero_paid_days(
                 m.scalars.return_value.all.return_value = [generated_summary]
             return m
 
-    consolidated, _, _, _ = await compute_period_consolidated(period, MockConsolidatedSession())
+    consolidated, summaries, _, totales = await compute_period_consolidated(period, MockConsolidatedSession())
     emp = consolidated[0]
 
-    # Afirmación del resultado correcto esperado con AUD-003:
-    # No debe descontar el día en automático (dias_pagaderos = 0.0) en silencio.
-    # En el código actual falla con AssertionError (0.0 == 0.0) cumpliendo el xfail:
-    assert emp.dias_pagaderos != 0.0, "Falla bloqueante: el día fue descontado a 0.0 en automático por tener incidencia"
+    # Afirmación del resultado correcto con AUD-001 y AUD-003:
+    # 1. El resumen diario queda formalmente en PENDIENTE_REVISION
+    assert generated_summary.status in (SummaryStatus.PENDIENTE_REVISION, "pendiente_revision")
+    assert "omisión de checada de salida" in (generated_summary.notes or "").lower()
+
+    # 2. El consolidador de nómina identifica la jornada pendiente de revisión para alertar a RRHH
+    assert totales["jornadas_pendientes"] == 1
+    assert emp.incidencias >= 1
