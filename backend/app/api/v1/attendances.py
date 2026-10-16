@@ -1,0 +1,224 @@
+import uuid
+from datetime import datetime
+from typing import Optional
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.api.deps import get_current_user, get_db
+from app.models.attendance import AttendanceLog
+from app.models.device import Device
+from app.models.user import BiometricUser
+from app.schemas.attendance import (
+    AttendanceLogResponse,
+    AttendanceManualCreate,
+    AttendanceManualUpdate,
+    STATUS_LABELS,
+    VERIFY_LABELS,
+)
+from app.schemas.auth import UserProfile
+
+router = APIRouter(prefix="/attendances", tags=["Asistencias"])
+
+
+@router.get("", response_model=dict)
+async def list_attendances(
+    pin: Optional[str] = Query(None),
+    device_id: Optional[uuid.UUID] = Query(None),
+    start_date: Optional[datetime] = Query(None),
+    end_date: Optional[datetime] = Query(None),
+    page: int = Query(1, ge=1),
+    limit: int = Query(50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Consulta paginada del registro histórico de checadas de asistencia."""
+    offset = (page - 1) * limit
+    stmt = (
+        select(AttendanceLog, Device.alias, BiometricUser.name, BiometricUser.photo)
+        .outerjoin(Device, Device.id == AttendanceLog.device_id)
+        .outerjoin(
+            BiometricUser,
+            (BiometricUser.pin == AttendanceLog.pin) & (BiometricUser.device_id == AttendanceLog.device_id),
+        )
+        .order_by(AttendanceLog.punch_time.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    count_stmt = select(func.count(AttendanceLog.id))
+
+    if pin:
+        stmt = stmt.where(AttendanceLog.pin == pin)
+        count_stmt = count_stmt.where(AttendanceLog.pin == pin)
+    if device_id:
+        stmt = stmt.where(AttendanceLog.device_id == device_id)
+        count_stmt = count_stmt.where(AttendanceLog.device_id == device_id)
+    if start_date:
+        stmt = stmt.where(AttendanceLog.punch_time >= start_date)
+        count_stmt = count_stmt.where(AttendanceLog.punch_time >= start_date)
+    if end_date:
+        stmt = stmt.where(AttendanceLog.punch_time <= end_date)
+        count_stmt = count_stmt.where(AttendanceLog.punch_time <= end_date)
+
+    total_res = await db.execute(count_stmt)
+    total = total_res.scalar() or 0
+
+    logs_res = await db.execute(stmt)
+    rows = logs_res.all()
+
+    items = []
+    for log, dev_alias, user_name, user_photo in rows:
+        items.append(
+            {
+                "id": log.id,
+                "pin": log.pin,
+                "employee_name": user_name or f"Empleado {log.pin}",
+                "avatar_url": user_photo,
+                "punch_time": log.punch_time,
+                "status": log.status,
+                "status_label": STATUS_LABELS.get(log.status, f"Estado {log.status}"),
+                "verify_mode": log.verify_mode,
+                "verify_label": VERIFY_LABELS.get(log.verify_mode, f"Modo {log.verify_mode}"),
+                "device_alias": dev_alias or "Terminal Desconocida",
+                "processed": log.processed,
+                "is_manual": log.is_manual,
+                "manual_reason": log.manual_reason,
+                "operator": log.operator,
+            }
+        )
+
+    return {"total": total, "page": page, "limit": limit, "items": items}
+
+
+@router.post("/manual", response_model=dict, status_code=201)
+async def create_manual_punch(
+    payload: AttendanceManualCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Inserta una checada manual autorizada con motivo de auditoría y recalcula la pre-nómina.
+    """
+    from fastapi import HTTPException, status
+    stmt_user = select(BiometricUser).where(BiometricUser.pin == payload.pin).limit(1)
+    res_user = await db.execute(stmt_user)
+    user = res_user.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No existe colaborador con PIN {payload.pin}")
+
+    operator_name = current_user.full_name or current_user.username
+    log = AttendanceLog(
+        id=uuid.uuid4(),
+        device_id=None,
+        pin=payload.pin,
+        punch_time=payload.punch_time,
+        status=payload.status,
+        verify_mode=0,
+        workcode="MANUAL",
+        raw_line=f"MANUAL\t{payload.pin}\t{payload.punch_time.isoformat()}\t{payload.status}",
+        processed=False,
+        is_manual=True,
+        manual_reason=payload.manual_reason,
+        operator=operator_name,
+    )
+    db.add(log)
+    await db.commit()
+    await db.refresh(log)
+
+    # Recalcular jornada para reflejar en pre-nómina de inmediato
+    try:
+        from app.workers.tasks.summary_calculator import calculate_daily_summary_async
+        await calculate_daily_summary_async(payload.punch_time.date(), employee_pin=payload.pin)
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "message": "Checada manual registrada exitosamente",
+        "id": str(log.id),
+        "pin": log.pin,
+        "punch_time": log.punch_time.isoformat(),
+        "status": log.status,
+        "operator": operator_name,
+    }
+
+
+@router.put("/{punch_id}", response_model=dict)
+async def update_manual_punch(
+    punch_id: uuid.UUID,
+    payload: AttendanceManualUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Modifica una checada existente con registro de auditoría del supervisor/admin y recalcula pre-nómina.
+    """
+    from fastapi import HTTPException, status
+    stmt = select(AttendanceLog).where(AttendanceLog.id == punch_id)
+    res = await db.execute(stmt)
+    log = res.scalar_one_or_none()
+    if not log:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Checada no encontrada")
+
+    old_date = log.punch_time.date()
+    operator_name = current_user.full_name or current_user.username
+
+    if payload.punch_time is not None:
+        log.punch_time = payload.punch_time
+    if payload.status is not None:
+        log.status = payload.status
+
+    log.is_manual = True
+    log.manual_reason = payload.manual_reason
+    log.operator = operator_name
+    await db.commit()
+    await db.refresh(log)
+
+    try:
+        from app.workers.tasks.summary_calculator import calculate_daily_summary_async
+        await calculate_daily_summary_async(old_date, employee_pin=log.pin)
+        if log.punch_time.date() != old_date:
+            await calculate_daily_summary_async(log.punch_time.date(), employee_pin=log.pin)
+    except Exception:
+        pass
+
+    return {
+        "success": True,
+        "message": "Checada actualizada y pre-nómina recalculada",
+        "id": str(log.id),
+        "punch_time": log.punch_time.isoformat(),
+        "status": log.status,
+        "operator": operator_name,
+    }
+
+
+@router.delete("/{punch_id}")
+async def delete_punch(
+    punch_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Elimina una checada inválida o duplicada y recalcula la pre-nómina.
+    """
+    from fastapi import HTTPException, status
+    stmt = select(AttendanceLog).where(AttendanceLog.id == punch_id)
+    res = await db.execute(stmt)
+    log = res.scalar_one_or_none()
+    if not log:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Checada no encontrada")
+
+    punch_date = log.punch_time.date()
+    pin = log.pin
+
+    await db.delete(log)
+    await db.commit()
+
+    try:
+        from app.workers.tasks.summary_calculator import calculate_daily_summary_async
+        await calculate_daily_summary_async(punch_date, employee_pin=pin)
+    except Exception:
+        pass
+
+    return {"success": True, "message": "Checada eliminada y pre-nómina recalculada"}

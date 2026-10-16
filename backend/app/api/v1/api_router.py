@@ -1,0 +1,28 @@
+from fastapi import APIRouter
+from app.api.v1.auth import router as auth_router
+from app.api.v1.devices import router as devices_router
+from app.api.v1.users import router as users_router
+from app.api.v1.attendances import router as attendances_router
+from app.api.v1.shifts import router as shifts_router
+from app.api.v1.summaries import router as summaries_router
+from app.api.v1.websocket import router as ws_router
+from app.api.v1.holidays import router as holidays_router
+from app.api.v1.overtime import router as overtime_router
+from app.api.v1.break_overrides import router as break_overrides_router
+from app.api.v1.payroll_periods import router as payroll_periods_router
+from app.api.v1.incidents import router as incidents_router
+
+api_v1_router = APIRouter(prefix="/api/v1")
+
+api_v1_router.include_router(auth_router)
+api_v1_router.include_router(devices_router)
+api_v1_router.include_router(users_router)
+api_v1_router.include_router(attendances_router)
+api_v1_router.include_router(shifts_router)
+api_v1_router.include_router(summaries_router)
+api_v1_router.include_router(ws_router)
+api_v1_router.include_router(holidays_router)
+api_v1_router.include_router(overtime_router)
+api_v1_router.include_router(break_overrides_router)
+api_v1_router.include_router(payroll_periods_router)
+api_v1_router.include_router(incidents_router)

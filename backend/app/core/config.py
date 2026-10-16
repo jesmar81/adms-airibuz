@@ -1,0 +1,62 @@
+from typing import Optional
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    ENVIRONMENT: str = Field(default="development", description="Entorno de ejecución")
+    DEBUG: bool = Field(default=True, description="Modo depuración")
+    PROJECT_NAME: str = Field(default="ADMS Reloj Checador", description="Nombre del proyecto")
+
+    # Puertos y Red
+    ADMS_SERVER_PORT: int = Field(default=8080, description="Puerto del proxy Nginx para ADMS")
+    BACKEND_PORT: int = Field(default=8000, description="Puerto interno FastAPI")
+    ADMS_DEFAULT_TIMEZONE: str = Field(default="America/Mexico_City", description="Zona horaria por defecto de terminales")
+
+    # PostgreSQL
+    POSTGRES_DB: str = Field(default="adms_db", description="Nombre de la base de datos")
+    POSTGRES_USER: str = Field(default="adms_user", description="Usuario de PostgreSQL")
+    POSTGRES_PASSWORD: str = Field(default="adms_secure_password_2026", description="Contraseña de PostgreSQL")
+    POSTGRES_HOST: str = Field(default="db", description="Host de PostgreSQL")
+    POSTGRES_PORT: int = Field(default=5432, description="Puerto de PostgreSQL")
+    DATABASE_URL: str = Field(
+        default="postgresql+asyncpg://adms_user:adms_secure_password_2026@db:5432/adms_db",
+        description="URL asíncrona de conexión a PostgreSQL",
+    )
+    DATABASE_URL_SYNC: str = Field(
+        default="postgresql://adms_user:adms_secure_password_2026@db:5432/adms_db",
+        description="URL síncrona de PostgreSQL para Alembic",
+    )
+
+    # Redis y Celery
+    REDIS_HOST: str = Field(default="redis", description="Host de Redis")
+    REDIS_PORT: int = Field(default=6379, description="Puerto de Redis")
+    REDIS_URL: str = Field(default="redis://redis:6379/0", description="URL de conexión a Redis")
+
+    # Seguridad JWT
+    SECRET_KEY: str = Field(
+        default="09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7",
+        description="Clave secreta para firma de tokens JWT",
+    )
+    ALGORITHM: str = Field(default="HS256", description="Algoritmo de firma JWT")
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = Field(default=43200, description="Expiración del token JWT en minutos (30 días)")
+
+    # Criptografía Biometría (AES-256-GCM para Plantillas TMP)
+    AES_SECRET_KEY: str = Field(
+        default="603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
+        description="Clave simétrica de 32 bytes (64 caracteres hex) para cifrar TMP",
+    )
+
+    # Usuario Administrador Inicial
+    INITIAL_ADMIN_EMAIL: str = Field(default="admin@empresa.com", description="Email del admin inicial")
+    INITIAL_ADMIN_PASSWORD: str = Field(default="PasswordSeguro123!", description="Password del admin inicial")
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=True,
+    )
+
+
+settings = Settings()

@@ -1,0 +1,503 @@
+import base64
+import logging
+import uuid
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+logger = logging.getLogger(__name__)
+
+from app.api.adms.command_builder import (
+    build_delete_user_command,
+    build_enroll_fp_command,
+    build_user_update_command,
+)
+from app.api.deps import get_current_user, get_db
+from app.models.command import CommandState, DeviceCommand
+from app.models.device import Device
+from app.models.fingerprint import Fingerprint
+from app.models.user import BiometricUser
+from app.models.shift import UserShift, Shift
+from app.schemas.auth import UserProfile
+from app.schemas.command import DeviceCommandResponse
+from app.schemas.user import (
+    BiometricUserCreate,
+    BiometricUserResponse,
+    BiometricUserUpdate,
+    FingerprintEnrollRequest,
+)
+
+router = APIRouter(prefix="/users", tags=["Personal y Enrolamiento"])
+
+
+MOTIVOS_BAJA_IMSS = {
+    1: "1 - Término de contrato",
+    2: "2 - Separación voluntaria",
+    3: "3 - Abandono de empleo",
+    4: "4 - Defunción",
+    5: "5 - Clausura",
+    6: "6 - Otras",
+    7: "7 - Ausentismo",
+    8: "8 - Rescisión de contrato",
+    9: "9 - Jubilación",
+    10: "10 - Pensión",
+}
+
+
+@router.get("", response_model=dict)
+async def list_users(
+    device_id: Optional[uuid.UUID] = Query(None),
+    search: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Consulta paginada de usuarios biométricos registrados con filtros por terminal y campos de México."""
+    offset = (page - 1) * limit
+    stmt = (
+        select(BiometricUser)
+        .options(
+            selectinload(BiometricUser.fingerprints),
+            selectinload(BiometricUser.user_shifts).selectinload(UserShift.shift),
+        )
+        .order_by(BiometricUser.pin.asc())
+        .offset(offset)
+        .limit(limit)
+    )
+    count_stmt = select(func.count(BiometricUser.id))
+
+    if device_id:
+        stmt = stmt.where(BiometricUser.device_id == device_id)
+        count_stmt = count_stmt.where(BiometricUser.device_id == device_id)
+    if search:
+        pattern = f"%{search}%"
+        filter_expr = (
+            (BiometricUser.name.ilike(pattern))
+            | (BiometricUser.nombre_reloj.ilike(pattern))
+            | (BiometricUser.nombres.ilike(pattern))
+            | (BiometricUser.apellido_paterno.ilike(pattern))
+            | (BiometricUser.apellido_materno.ilike(pattern))
+            | (BiometricUser.pin.ilike(pattern))
+            | (BiometricUser.numero_trabajador.ilike(pattern))
+            | (BiometricUser.curp.ilike(pattern))
+            | (BiometricUser.rfc.ilike(pattern))
+            | (BiometricUser.nss_imss.ilike(pattern))
+        )
+        stmt = stmt.where(filter_expr)
+        count_stmt = count_stmt.where(filter_expr)
+
+    total_res = await db.execute(count_stmt)
+    total = total_res.scalar() or 0
+
+    users_res = await db.execute(stmt)
+    users = users_res.scalars().all()
+
+    items = []
+    from datetime import date as dt_date
+    today = dt_date.today()
+
+    for u in users:
+        enrolled_fids = [f.fid for f in u.fingerprints]
+        active_shift = None
+        if hasattr(u, "user_shifts") and u.user_shifts:
+            for us in u.user_shifts:
+                if us.shift and (us.end_date is None or us.end_date >= today):
+                    active_shift = us.shift
+                    break
+
+        items.append(
+            {
+                "id": u.id,
+                "device_id": u.device_id,
+                "pin": u.pin,
+                "name": u.name,
+                "nombre_reloj": u.nombre_reloj or u.name,
+                "priv": u.priv,
+                "passwd": u.passwd,
+                "card": u.card,
+                "group_no": u.group_no,
+                "tz_mask": u.tz_mask,
+                "is_active": u.is_active,
+                "photo": u.photo,
+                "shift_id": str(active_shift.id) if active_shift else None,
+                "shift_name": active_shift.nombre if active_shift else "Turno General",
+                "numero_trabajador": u.numero_trabajador,
+                "nombres": u.nombres,
+                "apellido_paterno": u.apellido_paterno,
+                "apellido_materno": u.apellido_materno,
+                "curp": u.curp,
+                "rfc": u.rfc,
+                "nss_imss": u.nss_imss,
+                "fecha_nacimiento": u.fecha_nacimiento,
+                "fecha_alta": u.fecha_alta,
+                "fecha_baja": u.fecha_baja,
+                "motivo_baja": u.motivo_baja,
+                "motivo_baja_label": MOTIVOS_BAJA_IMSS.get(u.motivo_baja) if u.motivo_baja else None,
+                "direccion_calle": u.direccion_calle,
+                "colonia": u.colonia,
+                "codigo_postal": u.codigo_postal,
+                "municipio_alcaldia": u.municipio_alcaldia,
+                "estado": u.estado,
+                "salario_diario": u.salario_diario,
+                "salario_diario_cotizacion": u.salario_diario_cotizacion,
+                "fecha_ultimo_cambio_salario": u.fecha_ultimo_cambio_salario,
+                "created_at": u.created_at,
+                "updated_at": u.updated_at,
+                "fingerprints_count": len(enrolled_fids),
+                "enrolled_fids": enrolled_fids,
+            }
+        )
+
+    return {"total": total, "page": page, "limit": limit, "items": items}
+
+
+@router.post("", response_model=BiometricUserResponse, status_code=status.HTTP_201_CREATED)
+async def create_user(
+    payload: BiometricUserCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Crea un usuario en el backend con campos laborales de México y encola la orden DATA UPDATE USERINFO en el reloj."""
+    stmt_device = select(Device).where(Device.id == payload.device_id)
+    res_device = await db.execute(stmt_device)
+    device = res_device.scalar_one_or_none()
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terminal especificada no existe")
+
+    # Verificar PIN único en el reloj
+    stmt_existing = select(BiometricUser).where(
+        BiometricUser.device_id == payload.device_id, BiometricUser.pin == payload.pin
+    )
+    res_existing = await db.execute(stmt_existing)
+    if res_existing.scalar_one_or_none():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El PIN ya existe en este dispositivo")
+
+    clock_name = payload.nombre_reloj.strip().upper() if (payload.nombre_reloj and payload.nombre_reloj.strip()) else None
+    if not clock_name:
+        if payload.nombres:
+            parts = [payload.nombres.strip(), (payload.apellido_paterno or "").strip(), (payload.apellido_materno or "").strip()]
+            clock_name = " ".join(p for p in parts if p).upper()
+        else:
+            clock_name = (payload.name or "").strip().upper()
+
+    new_user = BiometricUser(
+        id=uuid.uuid4(),
+        device_id=payload.device_id,
+        pin=payload.pin,
+        name=clock_name,
+        nombre_reloj=clock_name,
+        priv=payload.priv,
+        passwd=payload.passwd,
+        card=payload.card,
+        group_no=payload.group_no,
+        tz_mask=payload.tz_mask,
+        is_active=True,
+        photo=payload.photo,
+        numero_trabajador=payload.numero_trabajador or payload.pin,
+        nombres=payload.nombres,
+        apellido_paterno=payload.apellido_paterno,
+        apellido_materno=payload.apellido_materno,
+        curp=payload.curp.strip().upper() if payload.curp else None,
+        rfc=payload.rfc.strip().upper() if payload.rfc else None,
+        nss_imss=payload.nss_imss.strip() if payload.nss_imss else None,
+        fecha_nacimiento=payload.fecha_nacimiento,
+        fecha_alta=payload.fecha_alta,
+        fecha_baja=payload.fecha_baja,
+        motivo_baja=payload.motivo_baja,
+        direccion_calle=payload.direccion_calle,
+        colonia=payload.colonia,
+        codigo_postal=payload.codigo_postal,
+        municipio_alcaldia=payload.municipio_alcaldia,
+        estado=payload.estado,
+        salario_diario=payload.salario_diario,
+        salario_diario_cotizacion=payload.salario_diario_cotizacion,
+        fecha_ultimo_cambio_salario=payload.fecha_ultimo_cambio_salario,
+    )
+    db.add(new_user)
+
+    # Encolar comando DATA UPDATE USERINFO
+    cmd_text = (
+        f"DATA UPDATE USERINFO PIN={payload.pin}\tName={clock_name or ''}\tPri={payload.priv}\t"
+        f"Passwd={payload.passwd or ''}\tCard={payload.card or ''}\tGrp={payload.group_no}\tTZ={payload.tz_mask}"
+    )
+    cmd = DeviceCommand(
+        id=uuid.uuid4(),
+        device_id=device.id,
+        cmd_text=cmd_text,
+        state=CommandState.PENDING,
+    )
+    db.add(cmd)
+
+    # Si se incluye fotografía, encolar DATA UPDATE USERPIC para proyectarla en la pantalla del reloj
+    if payload.photo:
+        try:
+            b64_str = payload.photo.split(",", 1)[1] if "," in payload.photo else payload.photo
+            raw_len = len(base64.b64decode(b64_str))
+            pic_cmd = DeviceCommand(
+                id=uuid.uuid4(),
+                device_id=device.id,
+                cmd_text=f"DATA UPDATE USERPIC PIN={payload.pin}\tSize={raw_len}\tContent={b64_str}",
+                state=CommandState.PENDING,
+            )
+            db.add(pic_cmd)
+        except Exception as e:
+            logger.warning(f"Error procesando foto para reloj checador en create_user: {e}")
+
+    await db.commit()
+    
+    stmt_reload = select(BiometricUser).options(selectinload(BiometricUser.fingerprints)).where(BiometricUser.id == new_user.id)
+    res_reload = await db.execute(stmt_reload)
+    u = res_reload.scalar_one()
+    fids = [fp.fid for fp in u.fingerprints] if u.fingerprints else []
+
+    return {
+        "id": u.id,
+        "device_id": u.device_id,
+        "pin": u.pin,
+        "name": u.name,
+        "nombre_reloj": u.nombre_reloj or u.name,
+        "priv": u.priv,
+        "passwd": u.passwd,
+        "card": u.card,
+        "group_no": u.group_no,
+        "tz_mask": u.tz_mask,
+        "is_active": u.is_active,
+        "photo": u.photo,
+        "numero_trabajador": u.numero_trabajador,
+        "nombres": u.nombres,
+        "apellido_paterno": u.apellido_paterno,
+        "apellido_materno": u.apellido_materno,
+        "curp": u.curp,
+        "rfc": u.rfc,
+        "nss_imss": u.nss_imss,
+        "fecha_nacimiento": u.fecha_nacimiento,
+        "fecha_alta": u.fecha_alta,
+        "fecha_baja": u.fecha_baja,
+        "motivo_baja": u.motivo_baja,
+        "motivo_baja_label": MOTIVOS_BAJA_IMSS.get(u.motivo_baja) if u.motivo_baja else None,
+        "direccion_calle": u.direccion_calle,
+        "colonia": u.colonia,
+        "codigo_postal": u.codigo_postal,
+        "municipio_alcaldia": u.municipio_alcaldia,
+        "estado": u.estado,
+        "salario_diario": u.salario_diario,
+        "salario_diario_cotizacion": u.salario_diario_cotizacion,
+        "fecha_ultimo_cambio_salario": u.fecha_ultimo_cambio_salario,
+        "created_at": u.created_at,
+        "updated_at": u.updated_at,
+        "fingerprints_count": len(fids),
+        "enrolled_fids": fids,
+    }
+
+
+@router.put("/{user_id}", response_model=BiometricUserResponse)
+@router.patch("/{user_id}", response_model=BiometricUserResponse)
+async def update_user(
+    user_id: uuid.UUID,
+    payload: BiometricUserUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Actualiza datos de un usuario biométrico y sincroniza con la terminal SilkFP-100TA.
+    """
+    stmt = select(BiometricUser).where(BiometricUser.id == user_id)
+    res = await db.execute(stmt)
+    user = res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trabajador no encontrado")
+
+    update_data = payload.model_dump(exclude_unset=True)
+
+    if payload.nombre_reloj is not None and payload.nombre_reloj.strip():
+        clock_name = payload.nombre_reloj.strip().upper()
+        user.nombre_reloj = clock_name
+        user.name = clock_name
+    elif payload.nombres is not None or payload.apellido_paterno is not None or payload.apellido_materno is not None:
+        nombres = payload.nombres if payload.nombres is not None else user.nombres
+        pat = payload.apellido_paterno if payload.apellido_paterno is not None else user.apellido_paterno
+        mat = payload.apellido_materno if payload.apellido_materno is not None else user.apellido_materno
+        parts = [(nombres or "").strip(), (pat or "").strip(), (mat or "").strip()]
+        clock_name = " ".join(p for p in parts if p).upper()
+        user.nombre_reloj = clock_name
+        user.name = clock_name
+
+    for field, val in update_data.items():
+        if field not in ("nombre_reloj", "name") and hasattr(user, field):
+            setattr(user, field, val)
+
+    # Asegurar sincronización
+    if user.nombre_reloj:
+        user.name = user.nombre_reloj
+    elif user.name:
+        user.nombre_reloj = user.name
+
+    # Si se modificaron datos clave de la terminal, encolar DATA UPDATE USERINFO
+    clock_disp_name = user.nombre_reloj or user.name or ""
+    cmd_text = (
+        f"DATA UPDATE USERINFO PIN={user.pin}\tName={clock_disp_name}\tPri={user.priv}\t"
+        f"Passwd={user.passwd or ''}\tCard={user.card or ''}\tGrp={user.group_no}\tTZ={user.tz_mask}"
+    )
+    cmd = DeviceCommand(
+        id=uuid.uuid4(),
+        device_id=user.device_id,
+        cmd_text=cmd_text,
+        state=CommandState.PENDING,
+    )
+    db.add(cmd)
+
+    # Si se modificó la fotografía, actualizar o eliminar en el reloj checador
+    if "photo" in update_data:
+        if user.photo:
+            try:
+                b64_str = user.photo.split(",", 1)[1] if "," in user.photo else user.photo
+                raw_len = len(base64.b64decode(b64_str))
+                pic_cmd = DeviceCommand(
+                    id=uuid.uuid4(),
+                    device_id=user.device_id,
+                    cmd_text=f"DATA UPDATE USERPIC PIN={user.pin}\tSize={raw_len}\tContent={b64_str}",
+                    state=CommandState.PENDING,
+                )
+                db.add(pic_cmd)
+            except Exception as e:
+                logger.warning(f"Error procesando foto para reloj checador en update_user: {e}")
+        else:
+            pic_del_cmd = DeviceCommand(
+                id=uuid.uuid4(),
+                device_id=user.device_id,
+                cmd_text=f"DATA DELETE USERPIC PIN={user.pin}",
+                state=CommandState.PENDING,
+            )
+            db.add(pic_del_cmd)
+
+    await db.commit()
+
+    stmt_reload = select(BiometricUser).options(selectinload(BiometricUser.fingerprints)).where(BiometricUser.id == user.id)
+    res_reload = await db.execute(stmt_reload)
+    u = res_reload.scalar_one()
+    fids = [fp.fid for fp in u.fingerprints] if u.fingerprints else []
+
+    return {
+        "id": u.id,
+        "device_id": u.device_id,
+        "pin": u.pin,
+        "name": u.name,
+        "nombre_reloj": u.nombre_reloj or u.name,
+        "priv": u.priv,
+        "passwd": u.passwd,
+        "card": u.card,
+        "group_no": u.group_no,
+        "tz_mask": u.tz_mask,
+        "is_active": u.is_active,
+        "photo": u.photo,
+        "numero_trabajador": u.numero_trabajador,
+        "nombres": u.nombres,
+        "apellido_paterno": u.apellido_paterno,
+        "apellido_materno": u.apellido_materno,
+        "curp": u.curp,
+        "rfc": u.rfc,
+        "nss_imss": u.nss_imss,
+        "fecha_nacimiento": u.fecha_nacimiento,
+        "fecha_alta": u.fecha_alta,
+        "fecha_baja": u.fecha_baja,
+        "motivo_baja": u.motivo_baja,
+        "motivo_baja_label": MOTIVOS_BAJA_IMSS.get(u.motivo_baja) if u.motivo_baja else None,
+        "direccion_calle": u.direccion_calle,
+        "colonia": u.colonia,
+        "codigo_postal": u.codigo_postal,
+        "municipio_alcaldia": u.municipio_alcaldia,
+        "estado": u.estado,
+        "salario_diario": u.salario_diario,
+        "salario_diario_cotizacion": u.salario_diario_cotizacion,
+        "fecha_ultimo_cambio_salario": u.fecha_ultimo_cambio_salario,
+        "created_at": u.created_at,
+        "updated_at": u.updated_at,
+        "fingerprints_count": len(fids),
+        "enrolled_fids": fids,
+    }
+
+
+@router.post("/sync-from-terminal/{device_id}", response_model=DeviceCommandResponse, status_code=status.HTTP_202_ACCEPTED)
+async def sync_from_terminal(
+    device_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Encola la orden DATA QUERY USERINFO para solicitar a la terminal la descarga de todo el personal y huellas."""
+    stmt_device = select(Device).where(Device.id == device_id)
+    res_device = await db.execute(stmt_device)
+    device = res_device.scalar_one_or_none()
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terminal especificada no existe")
+
+    cmd = DeviceCommand(
+        id=uuid.uuid4(),
+        device_id=device.id,
+        cmd_text="DATA QUERY USERINFO",
+        state=CommandState.PENDING,
+    )
+    db.add(cmd)
+    await db.commit()
+    await db.refresh(cmd)
+    return cmd
+
+
+@router.post("/{pin}/enroll-fingerprint", response_model=DeviceCommandResponse, status_code=status.HTTP_202_ACCEPTED)
+async def enroll_fingerprint(
+    pin: str,
+    payload: FingerprintEnrollRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Encola comando ENROLL_FP para iniciar sesión de enrolamiento en el reloj checador."""
+    cmd_text = f"ENROLL_FP PIN={pin}\tFID={payload.fid}\tRETRY={payload.retry}\tOVERWRITE={payload.overwrite}"
+    cmd = DeviceCommand(
+        id=uuid.uuid4(),
+        device_id=payload.device_id,
+        cmd_text=cmd_text,
+        state=CommandState.PENDING,
+    )
+    db.add(cmd)
+    await db.commit()
+    await db.refresh(cmd)
+    return cmd
+
+
+@router.delete("/{pin}", status_code=status.HTTP_200_OK)
+async def delete_user(
+    pin: str,
+    device_id: uuid.UUID = Query(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Marca usuario como inactivo y encola DATA DELETE USERINFO en el reloj."""
+    stmt = select(BiometricUser).where(BiometricUser.device_id == device_id, BiometricUser.pin == pin)
+    res = await db.execute(stmt)
+    user = res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado")
+
+    user.is_active = False
+
+    cmd = DeviceCommand(
+        id=uuid.uuid4(),
+        device_id=device_id,
+        cmd_text=f"DATA DELETE USERINFO PIN={pin}",
+        state=CommandState.PENDING,
+    )
+    db.add(cmd)
+
+    # Eliminar también la fotografía de la memoria del reloj
+    pic_cmd = DeviceCommand(
+        id=uuid.uuid4(),
+        device_id=device_id,
+        cmd_text=f"DATA DELETE USERPIC PIN={pin}",
+        state=CommandState.PENDING,
+    )
+    db.add(pic_cmd)
+
+    await db.commit()
+    return {"message": f"Usuario PIN {pin} desactivado y orden de eliminación de datos y foto encolada."}
