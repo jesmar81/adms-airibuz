@@ -81,3 +81,33 @@ class VacationRequestCreate(BaseModel):
     fecha_fin: date
     motivo: str = "Vacaciones"
     observaciones: Optional[str] = None
+
+
+class VacationInitialBalanceItem(BaseModel):
+    pin: Optional[str] = None
+    numero_trabajador: Optional[str] = None
+    dias_saldo_restante: Decimal
+    dias_disfrutados_previos: Optional[Decimal] = None
+    fecha_corte: Optional[date] = None
+    observaciones: Optional[str] = None
+
+
+class VacationImportRequest(BaseModel):
+    items: List[VacationInitialBalanceItem]
+    fecha_corte_default: Optional[date] = None
+
+
+class VacationImportResultItem(BaseModel):
+    pin: str
+    employee_name: Optional[str] = None
+    success: bool
+    dias_saldo_asignado: Optional[Decimal] = None
+    dias_disfrutados_historicos: Optional[Decimal] = None
+    mensaje: str
+
+
+class VacationImportResponse(BaseModel):
+    total_procesados: int
+    actualizados: int
+    errores: int
+    detalles: List[VacationImportResultItem]

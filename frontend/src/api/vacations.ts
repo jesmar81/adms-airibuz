@@ -46,3 +46,21 @@ export async function createVacationRequest(payload: VacationRequestCreate): Pro
     body: JSON.stringify(payload),
   });
 }
+
+export async function downloadVacationImportTemplate(): Promise<Blob> {
+  const token = localStorage.getItem('token');
+  const res = await fetch('/api/v1/vacations/import/template', {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error('Error al descargar plantilla de saldos de vacaciones');
+  return await res.blob();
+}
+
+export async function importVacationBalances(
+  payload: import('../types').VacationImportRequest
+): Promise<import('../types').VacationImportResponse> {
+  return apiClient<import('../types').VacationImportResponse>('/vacations/import', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}

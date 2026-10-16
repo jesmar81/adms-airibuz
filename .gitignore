@@ -71,3 +71,6 @@ dist-ssr/
 *.swo
 *~
 .DS_Store
+.playwright-mcp/
+*.tsbuildinfo
+*celerybeat-schedule*

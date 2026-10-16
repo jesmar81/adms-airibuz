@@ -15,6 +15,7 @@ from app.models.user_profile import UserProfileModel
 from app.models.adjustment import AttendanceAdjustment, AdjustmentType, AdjustmentStatus
 from app.models.shift_break_config import ShiftBreakConfig
 from app.models.time_replacement import TimeReplacementPermit
+from app.models.vacation import VacationInitialBalance
 
 __all__ = [
     "Base",
@@ -43,4 +44,5 @@ __all__ = [
     "AdjustmentStatus",
     "ShiftBreakConfig",
     "TimeReplacementPermit",
+    "VacationInitialBalance",
 ]

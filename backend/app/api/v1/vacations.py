@@ -1,12 +1,15 @@
 import uuid
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
 from app.models.incident import EmployeeIncident
 from app.models.user import BiometricUser
+from app.models.vacation import VacationInitialBalance
 from app.schemas.auth import UserProfile
 from app.schemas.incident import IncidentDaysCalculationResponse
 from app.schemas.vacation import (
@@ -14,12 +17,17 @@ from app.schemas.vacation import (
     EmployeeVacationSummaryItem,
     EmployeeVacationLedgerResponse,
     VacationRequestCreate,
+    VacationImportRequest,
+    VacationImportResponse,
+    VacationImportResultItem,
 )
 from app.services.vacation_service import (
     get_company_vacations_kpis,
     get_all_employees_vacation_summary,
     get_employee_vacation_ledger,
     calculate_incident_days_breakdown,
+    get_vacation_entitlement_by_years,
+    calculate_seniority,
 )
 from app.workers.tasks.summary_calculator import calculate_daily_summary_async
 
@@ -175,3 +183,143 @@ async def create_vacation_request(
         "dias_festivos": breakdown["dias_festivos"],
         "saldo_restante": saldo_actual - dias_a_descontar,
     }
+
+
+@router.get("/import/template", status_code=status.HTTP_200_OK)
+async def get_vacation_import_template(
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Descarga una plantilla CSV para importación de saldos iniciales / vacaciones restantes con UTF-8 BOM.
+    """
+    import csv
+    import io
+
+    headers = [
+        "pin",
+        "numero_trabajador",
+        "nombre_referencia",
+        "dias_saldo_restante",
+        "fecha_corte",
+        "observaciones",
+    ]
+    sample_rows = [
+        ["101", "EMP-101", "JUAN CARLOS PEREZ LOPEZ", "10.0", "2026-10-16", "Carga inicial saldo disponible 2026"],
+        ["102", "EMP-102", "MARIA ELENA GARCIA HERNANDEZ", "6.0", "2026-10-16", "Saldo restante tras migracion"],
+    ]
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(headers)
+    for row in sample_rows:
+        writer.writerow(row)
+
+    csv_data = output.getvalue()
+    return Response(
+        content=csv_data.encode("utf-8-sig"),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="plantilla_vacaciones_restantes.csv"'},
+    )
+
+
+@router.post("/import", response_model=VacationImportResponse, status_code=status.HTTP_200_OK)
+async def import_vacation_balances(
+    payload: VacationImportRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Importa o actualiza el saldo inicial y días gozados históricos de vacaciones de los colaboradores.
+    """
+    if not payload.items:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No se proporcionaron registros de vacaciones.")
+
+    # Cargar todos los usuarios existentes por PIN y numero_trabajador
+    res_users = await db.execute(select(BiometricUser))
+    users = res_users.scalars().all()
+    user_by_pin = {u.pin.strip(): u for u in users}
+    user_by_num = {u.numero_trabajador.strip(): u for u in users if u.numero_trabajador}
+
+    # Cargar saldos existentes
+    res_inits = await db.execute(select(VacationInitialBalance))
+    inits_by_user = {init.biometric_user_id: init for init in res_inits.scalars().all()}
+
+    actualizados = 0
+    errores = 0
+    detalles: List[VacationImportResultItem] = []
+    registrado_por = getattr(current_user, "username", "sistema")
+
+    for item in payload.items:
+        pin = str(item.pin or "").strip()
+        num = str(item.numero_trabajador or "").strip()
+        target_user = user_by_pin.get(pin) or user_by_num.get(num)
+
+        if not target_user:
+            errores += 1
+            detalles.append(
+                VacationImportResultItem(
+                    pin=pin or num or "DESCONOCIDO",
+                    employee_name=None,
+                    success=False,
+                    dias_saldo_asignado=None,
+                    dias_disfrutados_historicos=None,
+                    mensaje=f"Colaborador con PIN '{pin}' o Número '{num}' no encontrado.",
+                )
+            )
+            continue
+
+        emp_name = target_user.name or target_user.nombre_reloj or f"PIN {target_user.pin}"
+        ref_corte = item.fecha_corte or payload.fecha_corte_default or date.today()
+        hire_date = target_user.fecha_alta or (target_user.created_at.date() if target_user.created_at else ref_corte)
+        years, _, _ = calculate_seniority(hire_date, ref_corte)
+        dias_totales_derecho = sum(get_vacation_entitlement_by_years(y) for y in range(1, years + 1))
+
+        saldo_restante = Decimal(str(item.dias_saldo_restante))
+        if item.dias_disfrutados_previos is not None:
+            dias_disfrutados_prev = Decimal(str(item.dias_disfrutados_previos))
+            dias_extra = max(Decimal("0.00"), saldo_restante - (Decimal(str(dias_totales_derecho)) - dias_disfrutados_prev))
+        else:
+            dias_disfrutados_prev = max(Decimal("0.00"), Decimal(str(dias_totales_derecho)) - saldo_restante)
+            dias_extra = max(Decimal("0.00"), saldo_restante - Decimal(str(dias_totales_derecho)))
+
+        existing_init = inits_by_user.get(target_user.id)
+        if existing_init:
+            existing_init.dias_saldo_inicial = saldo_restante
+            existing_init.dias_disfrutados_previos = dias_disfrutados_prev
+            existing_init.dias_extra = dias_extra
+            existing_init.fecha_corte = ref_corte
+            existing_init.notas = item.observaciones or existing_init.notas
+            existing_init.registrado_por = registrado_por
+        else:
+            new_init = VacationInitialBalance(
+                id=uuid.uuid4(),
+                biometric_user_id=target_user.id,
+                dias_saldo_inicial=saldo_restante,
+                dias_disfrutados_previos=dias_disfrutados_prev,
+                dias_extra=dias_extra,
+                fecha_corte=ref_corte,
+                notas=item.observaciones or "Carga inicial de saldo restante",
+                registrado_por=registrado_por,
+            )
+            db.add(new_init)
+            inits_by_user[target_user.id] = new_init
+
+        actualizados += 1
+        detalles.append(
+            VacationImportResultItem(
+                pin=target_user.pin,
+                employee_name=emp_name,
+                success=True,
+                dias_saldo_asignado=saldo_restante,
+                dias_disfrutados_historicos=dias_disfrutados_prev,
+                mensaje=f"Saldo de {saldo_restante} días asignado correctamente (derecho acumulado: {dias_totales_derecho} d, gozados previos: {dias_disfrutados_prev} d).",
+            )
+        )
+
+    await db.commit()
+
+    return VacationImportResponse(
+        total_procesados=len(payload.items),
+        actualizados=actualizados,
+        errores=errores,
+        detalles=detalles,
+    )

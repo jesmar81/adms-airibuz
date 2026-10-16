@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Users, UserPlus, Fingerprint, Search, RefreshCw, DownloadCloud, HardDrive, CheckCircle2, AlertCircle, CalendarClock } from 'lucide-react';
+import { Users, UserPlus, Fingerprint, Search, RefreshCw, DownloadCloud, HardDrive, CheckCircle2, AlertCircle, CalendarClock, FileSpreadsheet } from 'lucide-react';
 import { UserTable } from '@/components/users/UserTable';
 import { UserEnrollModal } from '@/components/users/UserEnrollModal';
 import { UserFormModal } from '@/components/users/UserFormModal';
+import { UserImportModal } from '@/components/users/UserImportModal';
 import { ShiftAssignModal } from '@/components/shifts/ShiftAssignModal';
 import { Button } from '@/components/ui/button';
 import { SearchInput } from '@/components/ui/input';
@@ -23,6 +24,7 @@ export const EmployeesPage: React.FC = () => {
   const [isShiftAssignOpen, setIsShiftAssignOpen] = useState(false);
   const [selectedUserForShift, setSelectedUserForShift] = useState<BiometricUser | null>(null);
   const [isFormOpen, setIsFormOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
@@ -173,6 +175,17 @@ export const EmployeesPage: React.FC = () => {
 
           <Button
             size="sm"
+            variant="outline"
+            onClick={() => setIsImportOpen(true)}
+            className="h-8 text-xs border-primary/30 text-foreground hover:bg-primary/10 flex items-center gap-1.5"
+            title="Importar trabajadores masivamente desde Excel o archivo CSV"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5 text-primary" />
+            Importar Trabajadores
+          </Button>
+
+          <Button
+            size="sm"
             onClick={handleCreateNew}
             className="h-8 text-xs flex items-center gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
           >
@@ -307,6 +320,14 @@ export const EmployeesPage: React.FC = () => {
           setIsFormOpen(false);
           setEditingUser(null);
         }}
+        onSuccess={loadData}
+      />
+
+      {/* Mass Employee Import Modal from CSV / Excel */}
+      <UserImportModal
+        devices={devices}
+        open={isImportOpen}
+        onClose={() => setIsImportOpen(false)}
         onSuccess={loadData}
       />
     </div>

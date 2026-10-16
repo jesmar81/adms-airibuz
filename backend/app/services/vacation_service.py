@@ -10,6 +10,7 @@ from app.models.user import BiometricUser
 from app.models.shift import Shift, UserShift
 from app.models.holiday import Holiday
 from app.models.incident import EmployeeIncident
+from app.models.vacation import VacationInitialBalance
 from app.schemas.vacation import (
     VacationPeriodLedger,
     EmployeeVacationSummaryItem,
@@ -328,17 +329,32 @@ async def get_employee_vacation_ledger(
     res_vacs = await db.execute(stmt_vacs)
     vacs = res_vacs.scalars().all()
 
-    dias_disfrutados_total = sum(v.dias_duracion for v in vacs if v.status == "aprobado")
+    # Consultar saldo inicial si fue importado
+    stmt_init = select(VacationInitialBalance).where(VacationInitialBalance.biometric_user_id == user.id)
+    res_init = await db.execute(stmt_init)
+    init_bal = res_init.scalar_one_or_none()
+
+    # Total de derecho acumulado por ley
+    dias_totales_derecho = sum(get_vacation_entitlement_by_years(y) for y in range(1, years + 1))
+
+    dias_disfrutados_previos = 0
+    dias_extra = 0
+    if init_bal:
+        dias_disfrutados_previos = int(init_bal.dias_disfrutados_previos)
+        if dias_disfrutados_previos == 0 and init_bal.dias_saldo_inicial > 0:
+            dias_disfrutados_previos = max(0, dias_totales_derecho - int(init_bal.dias_saldo_inicial))
+        dias_extra = max(0, int(init_bal.dias_saldo_inicial) - dias_totales_derecho)
+
+    dias_disfrutados_adms = sum(v.dias_duracion for v in vacs if v.status == "aprobado")
     dias_pendientes_total = sum(v.dias_duracion for v in vacs if v.status == "pendiente")
+    dias_disfrutados_total = dias_disfrutados_previos + dias_disfrutados_adms
 
     # Construir kárdex periodo a periodo
     periodos: List[VacationPeriodLedger] = []
-    dias_totales_derecho = 0
     dias_restantes_por_descontar = dias_disfrutados_total
 
     for y in range(1, years + 1):
         dias_p = get_vacation_entitlement_by_years(y)
-        dias_totales_derecho += dias_p
         
         try:
             f_ini_p = date(hire_date.year + y - 1, hire_date.month, hire_date.day)
@@ -376,7 +392,7 @@ async def get_employee_vacation_ledger(
             )
         )
 
-    saldo_disponible = max(0, dias_totales_derecho - dias_disfrutados_total - dias_pendientes_total)
+    saldo_disponible = max(0, (dias_totales_derecho + dias_extra) - dias_disfrutados_total - dias_pendientes_total)
 
     # Prima vacacional estimada: Salario diario * Saldo * 25%
     salario_d = Decimal(str(user.salario_diario or 0))
@@ -456,6 +472,11 @@ async def get_all_employees_vacation_summary(
     for v in all_vacs:
         vacs_by_user.setdefault(v.biometric_user_id, []).append(v)
 
+    # Obtener todos los saldos iniciales
+    stmt_inits = select(VacationInitialBalance)
+    res_inits = await db.execute(stmt_inits)
+    inits_by_user = {init.biometric_user_id: init for init in res_inits.scalars().all()}
+
     summary_list = []
     for user in users:
         hire_date = user.fecha_alta or (user.created_at.date() if user.created_at else ref_date)
@@ -467,10 +488,19 @@ async def get_all_employees_vacation_summary(
         for y in range(1, years + 1):
             dias_totales_derecho += get_vacation_entitlement_by_years(y)
 
+        init_bal = inits_by_user.get(user.id)
+        dias_disfrutados_prev = 0
+        dias_extra = 0
+        if init_bal:
+            dias_disfrutados_prev = int(init_bal.dias_disfrutados_previos)
+            if dias_disfrutados_prev == 0 and init_bal.dias_saldo_inicial > 0:
+                dias_disfrutados_prev = max(0, dias_totales_derecho - int(init_bal.dias_saldo_inicial))
+            dias_extra = max(0, int(init_bal.dias_saldo_inicial) - dias_totales_derecho)
+
         user_vacs = vacs_by_user.get(user.id, [])
-        dias_disfrutados = sum(v.dias_duracion for v in user_vacs if v.status == "aprobado")
+        dias_disfrutados = dias_disfrutados_prev + sum(v.dias_duracion for v in user_vacs if v.status == "aprobado")
         dias_pendientes = sum(v.dias_duracion for v in user_vacs if v.status == "pendiente")
-        saldo_disponible = max(0, dias_totales_derecho - dias_disfrutados - dias_pendientes)
+        saldo_disponible = max(0, (dias_totales_derecho + dias_extra) - dias_disfrutados - dias_pendientes)
 
         proximo_anio = ref_date.year if (ref_date.month, ref_date.day) < (hire_date.month, hire_date.day) else ref_date.year + 1
         try:

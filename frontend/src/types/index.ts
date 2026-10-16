@@ -584,4 +584,84 @@ export interface VacationRequestCreate {
   observaciones?: string | null;
 }
 
+// ==========================================
+// User & Vacation Mass Import Types
+// ==========================================
+
+export interface UserImportRow {
+  pin: string;
+  nombre_completo?: string;
+  nombres?: string;
+  apellido_paterno?: string;
+  apellido_materno?: string;
+  numero_trabajador?: string;
+  fecha_alta?: string;
+  turno?: string;
+  salario_diario?: number;
+  salario_diario_cotizacion?: number;
+  curp?: string;
+  rfc?: string;
+  nss_imss?: string;
+  fecha_nacimiento?: string;
+  card?: string;
+  direccion_calle?: string;
+  colonia?: string;
+  codigo_postal?: string;
+  municipio_alcaldia?: string;
+  estado?: string;
+  device_id?: string;
+}
+
+export interface UserImportRequest {
+  users: UserImportRow[];
+  default_device_id?: string;
+  mode?: 'upsert' | 'create_only';
+}
+
+export interface UserImportResultItem {
+  pin: string;
+  name?: string | null;
+  action: 'creado' | 'actualizado' | 'omitido' | 'error';
+  success: boolean;
+  message: string;
+}
+
+export interface UserImportResponse {
+  total_procesados: number;
+  creados: number;
+  actualizados: number;
+  errores: number;
+  detalles: UserImportResultItem[];
+}
+
+export interface VacationInitialBalanceItem {
+  pin?: string;
+  numero_trabajador?: string;
+  dias_saldo_restante: number;
+  dias_disfrutados_previos?: number;
+  fecha_corte?: string;
+  observaciones?: string;
+}
+
+export interface VacationImportRequest {
+  items: VacationInitialBalanceItem[];
+  fecha_corte_default?: string;
+}
+
+export interface VacationImportResultItem {
+  pin: string;
+  employee_name?: string | null;
+  success: boolean;
+  dias_saldo_asignado?: number | null;
+  dias_disfrutados_historicos?: number | null;
+  mensaje: string;
+}
+
+export interface VacationImportResponse {
+  total_procesados: number;
+  actualizados: number;
+  errores: number;
+  detalles: VacationImportResultItem[];
+}
+
 

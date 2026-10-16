@@ -83,3 +83,9 @@ class BiometricUser(Base, TimestampMixin):
         back_populates="user",
         cascade="all, delete-orphan",
     )
+    vacation_initial_balance: Mapped[Optional["VacationInitialBalance"]] = relationship(
+        "VacationInitialBalance",
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )

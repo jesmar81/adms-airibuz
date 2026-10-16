@@ -20,7 +20,9 @@ import {
   ShieldCheck,
   ArrowRight,
   Info,
+  FileSpreadsheet,
 } from 'lucide-react';
+import { VacationImportModal } from './VacationImportModal';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -71,6 +73,9 @@ export const EnterpriseVacationManager: React.FC = () => {
 
   // Modal Tabla Oficial de Vacaciones México
   const [isTableModalOpen, setIsTableModalOpen] = useState(false);
+
+  // Modal Importación Masiva de Vacaciones Restantes
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -259,8 +264,7 @@ export const EnterpriseVacationManager: React.FC = () => {
             Gestión inteligente de saldos de vacaciones, kárdex por periodos de aniversario, prima vacacional y exclusión automática de días de descanso semanal
           </p>
         </div>
-
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -269,6 +273,17 @@ export const EnterpriseVacationManager: React.FC = () => {
           >
             <Info className="h-3.5 w-3.5 text-primary" />
             Tabla de Vacaciones México
+          </Button>
+
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsImportModalOpen(true)}
+            className="h-8 text-xs flex items-center gap-1.5 border-amber-500/30 text-amber-400 hover:bg-amber-500/10"
+            title="Importar saldo disponible de vacaciones restantes de tus trabajadores"
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5 text-amber-500" />
+            Importar Vacaciones Restantes
           </Button>
 
           <Button
@@ -1086,6 +1101,13 @@ export const EnterpriseVacationManager: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Modal Importador de Vacaciones Restantes & Saldos Iniciales */}
+      <VacationImportModal
+        open={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        onSuccess={loadData}
+      />
     </div>
   );
 };
