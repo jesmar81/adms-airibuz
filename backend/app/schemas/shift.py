@@ -1,69 +1,48 @@
 import uuid
 from datetime import time, date, datetime
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from app.schemas.labor import DayScheduleIn, DayScheduleOut
 
 
-class ShiftBreakRule(BaseModel):
-    id: Optional[str] = None
-    nombre: str
-    tipo: str = "pausa"  # 'pausa_activa', 'descanso', 'cafe', 'lactancia', 'picnic', 'personalizada'
-    hora_inicio: Optional[str] = None  # HH:MM format
-    hora_fin: Optional[str] = None    # HH:MM format
-    minutos: int = 10
-    tolerancia_minutos: int = 0
-    es_descontable: bool = False
-    es_obligatoria: bool = True
-    requiere_checada: bool = False
-    dias_aplicables: List[int] = [1, 2, 3, 4, 5]
-
-
-class ShiftBase(BaseModel):
-    nombre: str
-    hora_entrada: time
-    hora_salida: time
-    tolerancia_minutos: int = 10
-    retardo_mayor_minutos: int = 30
-    dias_laborales: List[int] = [1, 2, 3, 4, 5]
+class ShiftRules(BaseModel):
+    """Reglas del turno. El horario (entrada, salida, comida, descanso) se captura por día."""
+    nombre: str = Field(..., min_length=2, max_length=100)
+    tolerancia_minutos: int = Field(10, ge=0, le=120)
+    retardo_mayor_minutos: int = Field(30, ge=0, le=600)
+    salida_automatica: bool = False
     is_active: bool = True
-    hora_inicio_comida: Optional[time] = None
-    hora_fin_comida: Optional[time] = None
-    minutos_comida: Optional[int] = 60
-    comida_descontable: Optional[bool] = True
-    salida_automatica: Optional[bool] = False
-    hora_inicio_picnic: Optional[time] = None
-    hora_fin_picnic: Optional[time] = None
-    minutos_picnic: Optional[int] = 10
-    picnic_descontable: Optional[bool] = False
-    pausas_adicionales: List[ShiftBreakRule] = []
 
 
-class ShiftCreate(ShiftBase):
-    pass
+class ShiftCreate(ShiftRules):
+    dias: List[DayScheduleIn] = Field(..., min_length=1, description="Horario de cada día laboral")
+    forzar: bool = False
+
+    @model_validator(mode="after")
+    def _unique_days(self):
+        d = [x.dia_semana for x in self.dias]
+        if len(d) != len(set(d)):
+            raise ValueError("Cada día de la semana solo puede capturarse una vez.")
+        return self
 
 
 class ShiftUpdate(BaseModel):
-    nombre: Optional[str] = None
-    hora_entrada: Optional[time] = None
-    hora_salida: Optional[time] = None
-    tolerancia_minutos: Optional[int] = None
-    retardo_mayor_minutos: Optional[int] = None
-    dias_laborales: Optional[List[int]] = None
-    is_active: Optional[bool] = None
-    hora_inicio_comida: Optional[time] = None
-    hora_fin_comida: Optional[time] = None
-    minutos_comida: Optional[int] = None
-    comida_descontable: Optional[bool] = None
+    nombre: Optional[str] = Field(None, min_length=2, max_length=100)
+    tolerancia_minutos: Optional[int] = Field(None, ge=0, le=120)
+    retardo_mayor_minutos: Optional[int] = Field(None, ge=0, le=600)
     salida_automatica: Optional[bool] = None
-    hora_inicio_picnic: Optional[time] = None
-    hora_fin_picnic: Optional[time] = None
-    minutos_picnic: Optional[int] = None
-    picnic_descontable: Optional[bool] = None
-    pausas_adicionales: Optional[List[ShiftBreakRule]] = None
+    is_active: Optional[bool] = None
 
 
-class ShiftResponse(ShiftBase):
+class ShiftResponse(ShiftRules):
     id: uuid.UUID
+    # Resumen sincronizado del horario por día (solo lectura)
+    hora_entrada: time
+    hora_salida: time
+    dias_laborales: List[int] = []
+    dias: List[DayScheduleOut] = []
+    efectivo_semanal_minutos: int = 0
     assigned_employees_count: int = 0
     created_at: datetime
     updated_at: datetime

@@ -28,8 +28,7 @@ class BreakScheduleOverride(Base, TimestampMixin):
         index=True,
     )
     fecha: Mapped[date] = mapped_column(Date, nullable=False, index=True)
-    tipo: Mapped[str] = mapped_column(String(50), default="picnic", nullable=False)  # 'picnic', 'comida', o cualquier nombre/tipo de pausa
-    pausa_id: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    tipo: Mapped[str] = mapped_column(String(50), default="descanso", nullable=False)  # 'comida' | 'descanso'
     hora_inicio_autorizada: Mapped[time] = mapped_column(Time, nullable=False)
     hora_fin_autorizada: Mapped[time] = mapped_column(Time, nullable=False)
     minutos_autorizados: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)

@@ -28,7 +28,7 @@ async def list_summaries(
     db: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
 ):
-    """Consulta consolidada de retardos, faltas, incidencias y horas trabajadas por empleado y fecha."""
+    """Consulta consolidada de retardos, faltas, incidencias y minutos trabajados por empleado y fecha."""
     offset = (page - 1) * limit
     stmt = (
         select(AttendanceSummary, BiometricUser, Shift.nombre)
@@ -63,10 +63,7 @@ async def list_summaries(
     for summary, user, shift_name in rows:
         emp_name = None
         if user:
-            if user.nombres:
-                emp_name = f"{user.nombres} {user.apellido_paterno or ''} {user.apellido_materno or ''}".strip()
-            else:
-                emp_name = user.nombre_reloj or user.name
+            emp_name = user.nombre_completo
         emp_name = emp_name or f"PIN {summary.employee_pin}"
 
         items.append(
@@ -78,11 +75,14 @@ async def list_summaries(
                 "shift_name": shift_name or "Turno General",
                 "entrada": summary.entrada.isoformat() if summary.entrada else None,
                 "salida": summary.salida.isoformat() if summary.salida else None,
-                "horas_trabajadas": float(summary.horas_trabajadas or 0),
-                "horas_comida": float(summary.horas_comida or 0),
-                "horas_extra": float(summary.horas_extra or 0),
-                "horas_extra_dobles": float(summary.horas_extra_dobles or 0),
-                "horas_extra_triples": float(summary.horas_extra_triples or 0),
+                "minutos_programados": int(summary.minutos_programados or 0),
+                "minutos_laborados": int(summary.minutos_laborados or 0),
+                "minutos_comida": int(summary.minutos_comida or 0),
+                "minutos_salida_anticipada": int(summary.minutos_salida_anticipada or 0),
+                "minutos_no_laborados": int(summary.minutos_no_laborados or 0),
+                "minutos_extra_autorizados": int(summary.minutos_extra_autorizados or 0),
+                "minutos_extra_dobles": int(summary.minutos_extra_dobles or 0),
+                "minutos_extra_triples": int(summary.minutos_extra_triples or 0),
                 "es_festivo": bool(summary.es_festivo),
                 "salida_automatica_aplicada": bool(summary.salida_automatica_aplicada),
                 "retardo_minutos": int(summary.retardo_minutos or 0),
@@ -172,11 +172,8 @@ async def get_dashboard_metrics(
         else 100.0
     )
 
-    total_hours_worked = round(sum(float(s.horas_trabajadas or 0) for s in all_summaries), 1)
-    total_overtime_hours = round(
-        sum(float(s.horas_extra or 0) for s in all_summaries),
-        1,
-    )
+    total_minutes_worked = sum(int(s.minutos_laborados or 0) for s in all_summaries)
+    total_overtime_minutes = sum(int(s.minutos_extra_autorizados or 0) for s in all_summaries)
     total_late_minutes = sum(int(s.retardo_minutos or 0) for s in all_summaries)
 
     # Tendencia semanal de los últimos 7 días
@@ -254,8 +251,8 @@ async def get_dashboard_metrics(
         "absencesToday": absences_today,
         "onTimeToday": on_time_today,
         "incidentsToday": incidents_today,
-        "totalHoursWorkedToday": total_hours_worked,
-        "totalOvertimeHoursToday": total_overtime_hours,
+        "totalMinutesWorkedToday": total_minutes_worked,
+        "totalOvertimeMinutesToday": total_overtime_minutes,
         "totalLateMinutesToday": total_late_minutes,
         "activeDevicesCount": active_devices,
         "totalDevicesCount": total_devices,

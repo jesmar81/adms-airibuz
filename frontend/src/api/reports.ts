@@ -17,7 +17,6 @@ export async function getSummaries(params?: {
     const res = await apiClient<{ total: number; items: any[] }>(`/reports/summaries?${query.toString()}`);
     const normalized: AttendanceSummary[] = (res.items || []).map(item => ({
       ...item,
-      horas_trabajadas: Number(item.horas_trabajadas) || 0,
       retardo_minutos: Number(item.retardo_minutos) || 0,
     }));
     return {
@@ -51,7 +50,7 @@ export async function recalculateSummaries(data: {
 }
 
 export function exportSummariesCSV(items: AttendanceSummary[], filename = 'reporte_asistencia.csv') {
-  const headers = ['Fecha', 'PIN', 'Empleado', 'Turno', 'Entrada', 'Salida', 'Horas Trabajadas', 'Retardo (min)', 'Estado', 'Notas'];
+  const headers = ['Fecha', 'PIN', 'Empleado', 'Turno', 'Entrada', 'Salida', 'Laborado (min)', 'Retardo (min)', 'Salida anticipada (min)', 'No laborado (min)', 'Extra dobles (min)', 'Extra triples (min)', 'Estado', 'Notas'];
   const rows = items.map(item => [
     item.fecha,
     item.employee_pin,
@@ -59,8 +58,12 @@ export function exportSummariesCSV(items: AttendanceSummary[], filename = 'repor
     `"${item.shift_name}"`,
     item.entrada ? item.entrada.replace('T', ' ').substring(0, 19) : '',
     item.salida ? item.salida.replace('T', ' ').substring(0, 19) : '',
-    item.horas_trabajadas,
+    item.minutos_laborados,
     item.retardo_minutos,
+    item.minutos_salida_anticipada,
+    item.minutos_no_laborados,
+    item.minutos_extra_dobles,
+    item.minutos_extra_triples,
     item.status.toUpperCase(),
     `"${item.notes || ''}"`,
   ]);

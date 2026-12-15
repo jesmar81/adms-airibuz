@@ -40,7 +40,7 @@ import {
 } from '@/api/overtime';
 import { getUsers } from '@/api/users';
 import type { OvertimeAuthorization, BiometricUser } from '@/types';
-import { formatDate } from '@/lib/utils';
+import { formatDate, hm, parseHHMM } from '@/lib/utils';
 
 export const OvertimeManager: React.FC = () => {
   const [records, setRecords] = useState<OvertimeAuthorization[]>([]);
@@ -50,7 +50,7 @@ export const OvertimeManager: React.FC = () => {
 
   // Modal State for Review/Approval
   const [selectedRecord, setSelectedRecord] = useState<OvertimeAuthorization | null>(null);
-  const [horasAutorizar, setHorasAutorizar] = useState<number>(0);
+  const [horasAutorizar, setHorasAutorizar] = useState<string>('0:00');
   const [tipoOvertime, setTipoOvertime] = useState<'doble' | 'triple'>('doble');
   const [motivo, setMotivo] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -62,8 +62,8 @@ export const OvertimeManager: React.FC = () => {
     const today = new Date();
     return today.toISOString().split('T')[0];
   });
-  const [manualHoras, setManualHoras] = useState<number>(1.0);
-  const [manualTipo, setManualTipo] = useState<'auto' | 'doble' | 'triple'>('auto');
+  const [manualHoras, setManualHoras] = useState<string>('1:00');
+  const [manualTipo, setManualTipo] = useState<'doble' | 'triple'>('doble');
   const [manualStatus, setManualStatus] = useState<'aprobado' | 'pendiente'>('aprobado');
   const [manualMotivo, setManualMotivo] = useState<string>('Jornada extraordinaria autorizada por gerencia');
   const [isSubmittingManual, setIsSubmittingManual] = useState(false);
@@ -97,7 +97,7 @@ export const OvertimeManager: React.FC = () => {
 
   const handleOpenReview = (rec: OvertimeAuthorization) => {
     setSelectedRecord(rec);
-    setHorasAutorizar(rec.horas_autorizadas > 0 ? rec.horas_autorizadas : rec.horas_detectadas);
+    setHorasAutorizar(hm(rec.minutos_autorizados > 0 ? rec.minutos_autorizados : rec.minutos_detectados));
     setTipoOvertime(rec.tipo || 'doble');
     setMotivo(rec.motivo || 'Tiempo extra laboral autorizado');
   };
@@ -105,10 +105,15 @@ export const OvertimeManager: React.FC = () => {
   const handleAction = async (action: 'aprobar' | 'rechazar') => {
     if (!selectedRecord) return;
 
+    const minutos = parseHHMM(horasAutorizar);
+    if (action === 'aprobar' && (!minutos || minutos <= 0)) {
+      alert('Captura el tiempo a autorizar como h:mm (por ejemplo 1:30)');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await authorizeOvertime(selectedRecord.id, {
-        horas_autorizadas: Number(horasAutorizar),
+        minutos_autorizados: action === 'aprobar' ? minutos ?? undefined : undefined,
         tipo: tipoOvertime,
         motivo: motivo.trim() || undefined,
         action,
@@ -129,8 +134,9 @@ export const OvertimeManager: React.FC = () => {
       alert('Por favor selecciona un colaborador');
       return;
     }
-    if (manualHoras <= 0) {
-      alert('Las horas extraordinarias deben ser mayores a cero');
+    const manualMin = parseHHMM(manualHoras);
+    if (!manualMin || manualMin <= 0) {
+      alert('Captura el tiempo extra como h:mm (por ejemplo 1:30)');
       return;
     }
 
@@ -139,7 +145,7 @@ export const OvertimeManager: React.FC = () => {
       await createManualOvertime({
         biometric_user_id: manualUserId,
         fecha: manualFecha,
-        horas: Number(manualHoras),
+        minutos: manualMin,
         tipo: manualTipo,
         status: manualStatus,
         motivo: manualMotivo.trim() || 'Tiempo extra registrado manualmente',
@@ -169,12 +175,12 @@ export const OvertimeManager: React.FC = () => {
 
   // Metrics
   const pendingCount = records.filter((r) => r.status === 'pendiente').length;
-  const approvedDoubles = records
-    .filter((r) => r.status === 'aprobado' && r.tipo === 'doble')
-    .reduce((sum, r) => sum + r.horas_autorizadas, 0);
-  const approvedTriples = records
-    .filter((r) => r.status === 'aprobado' && r.tipo === 'triple')
-    .reduce((sum, r) => sum + r.horas_autorizadas, 0);
+  const approvedMinutes = records
+    .filter((r) => r.status === 'aprobado')
+    .reduce((sum, r) => sum + r.minutos_autorizados, 0);
+  const pendingMinutes = records
+    .filter((r) => r.status === 'pendiente')
+    .reduce((sum, r) => sum + r.minutos_detectados, 0);
 
   const selectedManualUser = users.find((u) => u.id === manualUserId);
 
@@ -186,20 +192,11 @@ export const OvertimeManager: React.FC = () => {
           <ShieldAlert className="h-4 w-4 text-amber-400" />
           <span>Reglas de Tiempo Extraordinario en México (LFT Arts. 66, 67 y 68)</span>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs text-muted-foreground">
-          <div className="rounded-lg bg-card/80 p-3 border border-border/60">
-            <strong className="text-foreground block mb-1">Tope LFT: 3h/día y 3 días/sem</strong>
-            La jornada no debe prolongarse más de 3 horas diarias ni de 3 veces en una semana (máximo 9 horas extraordinarias semanales).
-          </div>
-          <div className="rounded-lg bg-card/80 p-3 border border-border/60">
-            <strong className="text-emerald-400 block mb-1">Horas Dobles (100% Art. 67)</strong>
-            Las primeras 9 horas extraordinarias a la semana se pagan con un ciento por ciento más del salario ordinario.
-          </div>
-          <div className="rounded-lg bg-card/80 p-3 border border-border/60">
-            <strong className="text-amber-400 block mb-1">Horas Triples (200% Art. 68)</strong>
-            El tiempo extraordinario que exceda de 9 horas a la semana obliga al patrón a pagarlo con doscientos por ciento más de salario.
-          </div>
-        </div>
+        <p className="text-xs text-muted-foreground">
+          Aquí solo se autoriza el <strong>tiempo</strong> (h:mm). La clasificación en dobles y triples se hace
+          automáticamente por <strong>semana</strong> con los topes legales vigentes (Arts. 66–68 reformados; el tope
+          cambia cada año hasta 2030). Consulta los topes del año en Cumplimiento.
+        </p>
       </div>
 
       {/* KPI Cards */}
@@ -216,9 +213,9 @@ export const OvertimeManager: React.FC = () => {
 
         <div className="rounded-xl border border-border/80 bg-card p-3 shadow-sm flex items-center justify-between">
           <div>
-            <span className="text-xs text-muted-foreground font-medium">Horas Dobles Autorizadas</span>
+            <span className="text-xs text-muted-foreground font-medium">Extra autorizado (h:mm)</span>
             <div className="text-xl font-bold font-mono text-emerald-400 mt-0.5">
-              {approvedDoubles.toFixed(2)}h
+              {hm(approvedMinutes)}
             </div>
           </div>
           <div className="p-2 rounded-lg bg-emerald-500/10 text-emerald-400">
@@ -228,9 +225,9 @@ export const OvertimeManager: React.FC = () => {
 
         <div className="rounded-xl border border-border/80 bg-card p-3 shadow-sm flex items-center justify-between">
           <div>
-            <span className="text-xs text-muted-foreground font-medium">Horas Triples Autorizadas</span>
+            <span className="text-xs text-muted-foreground font-medium">Detectado por autorizar</span>
             <div className="text-xl font-bold font-mono text-amber-400 mt-0.5">
-              {approvedTriples.toFixed(2)}h
+              {hm(pendingMinutes)}
             </div>
           </div>
           <div className="p-2 rounded-lg bg-amber-500/10 text-amber-400">
@@ -323,12 +320,12 @@ export const OvertimeManager: React.FC = () => {
                   </TableCell>
 
                   <TableCell className="text-center font-mono text-xs font-bold text-amber-400">
-                    +{rec.horas_detectadas.toFixed(2)}h
+                    +{hm(rec.minutos_detectados)}
                   </TableCell>
 
                   <TableCell className="text-center font-mono text-xs font-bold text-foreground">
                     {rec.status === 'aprobado' ? (
-                      <span className="text-emerald-400">+{rec.horas_autorizadas.toFixed(2)}h</span>
+                      <span className="text-emerald-400">+{hm(rec.minutos_autorizados)}</span>
                     ) : (
                       <span className="text-muted-foreground/50">—</span>
                     )}
@@ -367,7 +364,7 @@ export const OvertimeManager: React.FC = () => {
                   <TableCell className="text-xs">
                     <div className="flex flex-col gap-0.5">
                       <span className="text-[11px] text-muted-foreground font-mono">
-                        {rec.semana_horas_acumuladas?.toFixed(1) || 0}h en {rec.semana_dias_acumulados || 0} días
+                        {hm(rec.semana_minutos_acumulados)} en {rec.semana_dias_acumulados || 0} días
                       </span>
                       {rec.lft_warning && (
                         <span
@@ -468,16 +465,14 @@ export const OvertimeManager: React.FC = () => {
 
                 <div>
                   <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1 block">
-                    Horas Extra *
+                    Tiempo extra (h:mm) *
                   </label>
                   <Input
-                    type="number"
-                    step="0.25"
-                    min="0.25"
-                    max="12"
                     required
+                    placeholder="1:30"
+                    pattern="\d{1,2}:[0-5]\d"
                     value={manualHoras}
-                    onChange={(e) => setManualHoras(Number(e.target.value))}
+                    onChange={(e) => setManualHoras(e.target.value)}
                   />
                 </div>
               </div>
@@ -493,8 +488,7 @@ export const OvertimeManager: React.FC = () => {
                     onChange={(e) => setManualTipo(e.target.value as any)}
                     className="w-full h-9 px-3 rounded-md border border-input bg-background text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                   >
-                    <option value="auto">Automático (LFT Arts. 67-68)</option>
-                    <option value="doble">Forzar Doble (100%)</option>
+                    <option value="doble">Según topes legales (semanal)</option>
                     <option value="triple">Forzar Triple (200%)</option>
                   </select>
                 </div>
@@ -588,13 +582,13 @@ export const OvertimeManager: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Horas detectadas/registradas:</span>
                   <span className="font-mono font-bold text-amber-400">
-                    +{selectedRecord.horas_detectadas.toFixed(2)} hrs
+                    +{hm(selectedRecord.minutos_detectados)}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Acumulado semana LFT:</span>
                   <span className="font-mono text-foreground">
-                    {selectedRecord.semana_horas_acumuladas?.toFixed(2) || 0} hrs (
+                    {hm(selectedRecord.semana_minutos_acumulados)} (
                     {selectedRecord.semana_dias_acumulados || 0} días)
                   </span>
                 </div>
@@ -611,18 +605,15 @@ export const OvertimeManager: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1 block">
-                    Horas a Autorizar *
+                    Tiempo a autorizar (h:mm) *
                   </label>
                   <Input
-                    type="number"
-                    step="0.25"
-                    min="0"
-                    max="12"
+                    placeholder="1:30"
                     value={horasAutorizar}
-                    onChange={(e) => setHorasAutorizar(Number(e.target.value))}
+                    onChange={(e) => setHorasAutorizar(e.target.value)}
                   />
                   <span className="text-[10px] text-muted-foreground">
-                    Máx 3h por jornada según Art. 66
+                    Los avisos de tope diario y semanal aparecen arriba
                   </span>
                 </div>
 
@@ -669,7 +660,7 @@ export const OvertimeManager: React.FC = () => {
                   type="button"
                   size="sm"
                   onClick={() => handleAction('aprobar')}
-                  disabled={isSubmitting || horasAutorizar <= 0}
+                  disabled={isSubmitting || !(parseHHMM(horasAutorizar) ?? 0)}
                   className="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />

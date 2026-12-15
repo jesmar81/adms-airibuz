@@ -31,7 +31,7 @@ async def list_break_overrides(
     current_user: UserProfile = Depends(get_current_user),
 ):
     """
-    Lista las autorizaciones de cambio de horario de comida y descansos/picnic
+    Lista las autorizaciones de cambio de horario de comida y descanso
     registradas por supervisores o administradores.
     """
     stmt = (
@@ -64,10 +64,7 @@ async def list_break_overrides(
         emp_pin = None
         if r.user:
             emp_pin = r.user.pin
-            if r.user.nombres:
-                emp_name = f"{r.user.nombres} {r.user.apellido_paterno or ''} {r.user.apellido_materno or ''}".strip()
-            else:
-                emp_name = r.user.nombre_reloj or r.user.name
+            emp_name = r.user.nombre_completo
 
         shift_title = r.shift.nombre if r.shift else None
 
@@ -78,7 +75,6 @@ async def list_break_overrides(
                 shift_id=r.shift_id,
                 fecha=r.fecha,
                 tipo=r.tipo,
-                pausa_id=r.pausa_id,
                 hora_inicio_autorizada=r.hora_inicio_autorizada,
                 hora_fin_autorizada=r.hora_fin_autorizada,
                 minutos_autorizados=r.minutos_autorizados,
@@ -105,7 +101,7 @@ async def create_break_override(
 ):
     """
     Registra una autorización de cambio o desplazamiento extraordinario
-    en el horario de comida o descanso/picnic para un colaborador o turno completo.
+    en el horario de comida o descanso para un colaborador o turno completo.
     Puede ser emitido por un Supervisor o Superadmin.
     """
     # Validar que al menos se defina usuario o turno
@@ -148,7 +144,6 @@ async def create_break_override(
         shift_id=payload.shift_id,
         fecha=payload.fecha,
         tipo=payload.tipo,
-        pausa_id=payload.pausa_id,
         hora_inicio_autorizada=payload.hora_inicio_autorizada,
         hora_fin_autorizada=payload.hora_fin_autorizada,
         minutos_autorizados=minutos,
@@ -167,10 +162,7 @@ async def create_break_override(
     emp_pin = None
     if user_obj:
         emp_pin = user_obj.pin
-        if user_obj.nombres:
-            emp_name = f"{user_obj.nombres} {user_obj.apellido_paterno or ''} {user_obj.apellido_materno or ''}".strip()
-        else:
-            emp_name = user_obj.nombre_reloj or user_obj.name
+        emp_name = user_obj.nombre_completo
 
     shift_title = shift_obj.nombre if shift_obj else None
 
@@ -180,7 +172,6 @@ async def create_break_override(
         shift_id=override.shift_id,
         fecha=override.fecha,
         tipo=override.tipo,
-        pausa_id=override.pausa_id,
         hora_inicio_autorizada=override.hora_inicio_autorizada,
         hora_fin_autorizada=override.hora_fin_autorizada,
         minutos_autorizados=override.minutos_autorizados,
@@ -243,7 +234,6 @@ async def update_break_override_status(
         shift_id=override.shift_id,
         fecha=override.fecha,
         tipo=override.tipo,
-        pausa_id=override.pausa_id,
         hora_inicio_autorizada=override.hora_inicio_autorizada,
         hora_fin_autorizada=override.hora_fin_autorizada,
         minutos_autorizados=override.minutos_autorizados,

@@ -10,16 +10,12 @@ from sqlalchemy.orm import selectinload
 
 logger = logging.getLogger(__name__)
 
-from app.api.adms.command_builder import (
-    build_delete_user_command,
-    build_enroll_fp_command,
-    build_user_update_command,
-)
 from app.api.deps import get_current_user, get_optional_current_user, get_db, require_permission
 from app.models.command import CommandState, DeviceCommand
 from app.models.device import Device
 from app.models.fingerprint import Fingerprint
 from app.models.user import BiometricUser
+from app.services.enrollment import userinfo_command
 from app.models.shift import UserShift, Shift
 from app.schemas.auth import UserProfile
 from app.schemas.command import DeviceCommandResponse
@@ -251,10 +247,7 @@ async def create_user(
     db.add(new_user)
 
     # Encolar comando DATA UPDATE USERINFO
-    cmd_text = (
-        f"DATA UPDATE USERINFO PIN={payload.pin}\tName={clock_name or ''}\tPri={payload.priv}\t"
-        f"Passwd={payload.passwd or ''}\tCard={payload.card or ''}\tGrp={payload.group_no}\tTZ={payload.tz_mask}"
-    )
+    cmd_text = userinfo_command(new_user)
     cmd = DeviceCommand(
         id=uuid.uuid4(),
         device_id=device.id,
@@ -368,11 +361,7 @@ async def update_user(
         user.nombre_reloj = user.name
 
     # Si se modificaron datos clave de la terminal, encolar DATA UPDATE USERINFO
-    clock_disp_name = user.nombre_reloj or user.name or ""
-    cmd_text = (
-        f"DATA UPDATE USERINFO PIN={user.pin}\tName={clock_disp_name}\tPri={user.priv}\t"
-        f"Passwd={user.passwd or ''}\tCard={user.card or ''}\tGrp={user.group_no}\tTZ={user.tz_mask}"
-    )
+    cmd_text = userinfo_command(user)
     cmd = DeviceCommand(
         id=uuid.uuid4(),
         device_id=user.device_id,
@@ -477,25 +466,76 @@ async def sync_from_terminal(
     return cmd
 
 
-@router.post("/{pin}/enroll-fingerprint", response_model=DeviceCommandResponse, status_code=status.HTTP_202_ACCEPTED)
+@router.post("/{pin}/enroll-fingerprint", status_code=status.HTTP_202_ACCEPTED)
 async def enroll_fingerprint(
     pin: str,
     payload: FingerprintEnrollRequest,
     db: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
 ):
-    """Encola comando ENROLL_FP para iniciar sesión de enrolamiento en el reloj checador."""
-    cmd_text = f"ENROLL_FP PIN={pin}\tFID={payload.fid}\tRETRY={payload.retry}\tOVERWRITE={payload.overwrite}"
+    """
+    Encola el enrolamiento de UN dedo en el reloj elegido. Si el trabajador no existe en ese reloj,
+    se da de alta primero con sus datos. Devuelve el estado inicial para seguirlo en vivo.
+    """
+    from app.services.enrollment import active_enroll_on_device, enroll_status, ensure_user_on_device
+
+    if not 0 <= payload.fid <= 9:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="El dedo (FID) debe estar entre 0 y 9.")
+    device = await db.get(Device, payload.device_id)
+    if device is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reloj no encontrado.")
+    busy = await active_enroll_on_device(db, device.id)
+    if busy is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Ese reloj todavía está esperando otra captura de huella. Termínala o espera a que responda.",
+        )
+
+    user, created = await ensure_user_on_device(db, pin, device.id)
+    if created:
+        db.add(DeviceCommand(id=uuid.uuid4(), device_id=device.id, cmd_text=userinfo_command(user), state=CommandState.PENDING))
     cmd = DeviceCommand(
-        id=uuid.uuid4(),
-        device_id=payload.device_id,
-        cmd_text=cmd_text,
-        state=CommandState.PENDING,
+        id=uuid.uuid4(), device_id=device.id, state=CommandState.PENDING,
+        cmd_text=f"ENROLL_FP PIN={pin}\tFID={payload.fid}\tRETRY={payload.retry}\tOVERWRITE={payload.overwrite}",
     )
     db.add(cmd)
     await db.commit()
     await db.refresh(cmd)
-    return cmd
+    status_ = await enroll_status(db, cmd)
+    status_["alta_en_reloj"] = created
+    return status_
+
+
+@router.get("/enroll-commands/{command_id}")
+async def get_enroll_status(
+    command_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Estado en vivo de un enrolamiento: cola → reloj esperando → aceptada/rechazada → plantilla → verificada."""
+    from app.services.enrollment import enroll_status
+
+    cmd = await db.get(DeviceCommand, command_id)
+    if cmd is None or not cmd.cmd_text.startswith("ENROLL_FP"):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Orden de enrolamiento no encontrada.")
+    return await enroll_status(db, cmd)
+
+
+@router.get("/{pin}/fingerprints")
+async def fingerprints_by_device(
+    pin: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Dedos enrolados de la persona en CADA reloj (una persona puede estar en varios relojes)."""
+    rows = (await db.execute(
+        select(BiometricUser).options(selectinload(BiometricUser.fingerprints)).where(BiometricUser.pin == pin)
+    )).scalars().all()
+    return [
+        {"device_id": u.device_id, "fids": sorted(f.fid for f in u.fingerprints),
+         "plantillas": [{"fid": f.fid, "tamano_bytes": f.size, "actualizada_en": f.updated_at} for f in u.fingerprints]}
+        for u in rows
+    ]
 
 
 @router.delete("/{pin}", status_code=status.HTTP_200_OK)
@@ -782,7 +822,7 @@ async def import_users(
             cmd = DeviceCommand(
                 id=uuid.uuid4(),
                 device_id=existing_user.device_id,
-                cmd_text=f"DATA UPDATE USERINFO PIN={pin}\tName={full_name}\tPri={existing_user.priv}\tPasswd={existing_user.passwd or ''}\tCard={existing_user.card or ''}\tGrp={existing_user.group_no}\tTZ={existing_user.tz_mask}",
+                cmd_text=userinfo_command(existing_user),
                 state=CommandState.PENDING,
             )
             db.add(cmd)
@@ -848,7 +888,7 @@ async def import_users(
             cmd = DeviceCommand(
                 id=uuid.uuid4(),
                 device_id=row_device_id,
-                cmd_text=f"DATA UPDATE USERINFO PIN={pin}\tName={full_name}\tPri=0\tPasswd=\tCard={row.card or ''}\tGrp=1\tTZ=0001000000000000",
+                cmd_text=userinfo_command(new_user),
                 state=CommandState.PENDING,
             )
             db.add(cmd)

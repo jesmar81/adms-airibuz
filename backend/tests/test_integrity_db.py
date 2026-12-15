@@ -119,8 +119,8 @@ async def test_audited_tables_are_logged(conn):
     sid = uuid.uuid4()
     await conn.execute(
         "INSERT INTO shifts (id, nombre, hora_entrada, hora_salida, tolerancia_minutos, retardo_mayor_minutos, dias_laborales, "
-        "is_active, minutos_comida, comida_descontable, salida_automatica, pausas_adicionales, created_at, updated_at) "
-        "VALUES ($1, 'Prueba', '08:00', '16:00', 10, 30, '[1,2,3,4,5]', true, 30, true, false, '[]', now(), now())", sid)
+        "is_active, salida_automatica, created_at, updated_at) "
+        "VALUES ($1, 'Prueba', '08:00', '16:00', 10, 30, '[1,2,3,4,5]', true, false, now(), now())", sid)
     await conn.execute("SELECT set_config('adms.actor', 'rh@prueba', true)")
     await conn.execute("UPDATE shifts SET tolerancia_minutos = 5 WHERE id=$1", sid)
     ev = await conn.fetch("SELECT action, actor, canonical FROM integrity_ledger WHERE entity_type='shifts' AND entity_id=$1 ORDER BY seq", sid)

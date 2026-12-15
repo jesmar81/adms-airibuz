@@ -33,7 +33,7 @@ export const BreakOverrideManager: React.FC = () => {
   const [selectedUserId, setSelectedUserId] = useState<string>('');
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
   const [fecha, setFecha] = useState(new Date().toISOString().substring(0, 10));
-  const [tipo, setTipo] = useState<'picnic' | 'comida'>('picnic');
+  const [tipo, setTipo] = useState<'descanso' | 'comida'>('descanso');
   const [horaInicio, setHoraInicio] = useState('11:30');
   const [horaFin, setHoraFin] = useState('11:40');
   const [minutos, setMinutos] = useState(10);
@@ -71,9 +71,9 @@ export const BreakOverrideManager: React.FC = () => {
     loadData();
   }, [filterTipo, filterStatus]);
 
-  const handleOpenNew = (defaultTipo: 'picnic' | 'comida' = 'picnic') => {
+  const handleOpenNew = (defaultTipo: 'descanso' | 'comida' = 'descanso') => {
     setTipo(defaultTipo);
-    if (defaultTipo === 'picnic') {
+    if (defaultTipo === 'descanso') {
       setHoraInicio('11:30');
       setHoraFin('11:40');
       setMinutos(10);
@@ -103,7 +103,7 @@ export const BreakOverrideManager: React.FC = () => {
         tipo,
         hora_inicio_autorizada: `${horaInicio}:00`,
         hora_fin_autorizada: `${horaFin}:00`,
-        minutos_autorizados: Number(minutos) || (tipo === 'picnic' ? 10 : 60),
+        minutos_autorizados: Number(minutos) || (tipo === 'descanso' ? 10 : 60),
         motivo: motivo.trim(),
         status: 'aprobado',
       });
@@ -142,17 +142,17 @@ export const BreakOverrideManager: React.FC = () => {
         <div className="flex items-center justify-between">
           <div className="flex items-center space-x-2 text-xs font-semibold text-foreground">
             <ShieldCheck className="h-4 w-4 text-emerald-400" />
-            <span>Control de Contingencias Operativas — Comidas & Picnics</span>
+            <span>Control de Contingencias Operativas — Comida y descanso</span>
           </div>
           <div className="flex items-center gap-2">
             <Button
               size="sm"
               variant="outline"
-              onClick={() => handleOpenNew('picnic')}
+              onClick={() => handleOpenNew('descanso')}
               className="h-8 text-xs flex items-center gap-1.5 border-amber-500/30 text-amber-400 hover:bg-amber-500/10"
             >
               <Coffee className="h-3.5 w-3.5" />
-              Mover Picnic (11:00)
+              Mover descanso
             </Button>
             <Button
               size="sm"
@@ -165,7 +165,7 @@ export const BreakOverrideManager: React.FC = () => {
           </div>
         </div>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          Permite a Supervisores y Administradores autorizar de forma trazable el desplazamiento de descansos breves (*picnic*) o comida cuando ocurren causas extraordinarias (mantenimientos, retrasos o urgencias de producción), evitando falsos retardos o incidencias en la pre-nómina.
+          Permite a Supervisores y Administradores autorizar de forma trazable el desplazamiento de descansos breves o comida cuando ocurren causas extraordinarias (mantenimientos, retrasos o urgencias de producción), evitando falsos retardos o incidencias en la pre-nómina.
         </p>
       </div>
 
@@ -173,7 +173,7 @@ export const BreakOverrideManager: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3 bg-card p-3 rounded-xl border border-border">
         <div className="flex items-center gap-2 text-xs">
           <span className="text-muted-foreground">Tipo:</span>
-          {(['todos', 'picnic', 'comida'] as const).map(t => (
+          {(['todos', 'descanso', 'comida'] as const).map(t => (
             <button
               key={t}
               onClick={() => setFilterTipo(t)}
@@ -261,10 +261,10 @@ export const BreakOverrideManager: React.FC = () => {
                   </TableCell>
 
                   <TableCell>
-                    {item.tipo === 'picnic' ? (
+                    {item.tipo === 'descanso' ? (
                       <Badge variant="outline" className="text-[10px] border-amber-500/30 text-amber-400 bg-amber-500/10 flex items-center gap-1 w-fit">
                         <Coffee className="h-3 w-3" />
-                        Picnic
+                        Descanso
                       </Badge>
                     ) : (
                       <Badge variant="outline" className="text-[10px] border-blue-500/30 text-blue-400 bg-blue-500/10 flex items-center gap-1 w-fit">
@@ -280,7 +280,7 @@ export const BreakOverrideManager: React.FC = () => {
                       {item.hora_inicio_autorizada?.substring(0, 5)} - {item.hora_fin_autorizada?.substring(0, 5)}
                     </span>
                     <span className="text-[10px] text-muted-foreground">
-                      ({item.minutos_autorizados || (item.tipo === 'picnic' ? 10 : 60)} min)
+                      ({item.minutos_autorizados || (item.tipo === 'descanso' ? 10 : 60)} min)
                     </span>
                   </TableCell>
 
@@ -360,7 +360,7 @@ export const BreakOverrideManager: React.FC = () => {
               Autorizar Desplazamiento de Horario
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Registra una excepción justificada para el horario de picnic o comida por causas extraordinarias.
+              Registra una excepción justificada para el horario de descanso o comida por causas extraordinarias.
             </DialogDescription>
           </DialogHeader>
 
@@ -455,9 +455,9 @@ export const BreakOverrideManager: React.FC = () => {
                 <select
                   value={tipo}
                   onChange={e => {
-                    const nextTipo = e.target.value as 'picnic' | 'comida';
+                    const nextTipo = e.target.value as 'descanso' | 'comida';
                     setTipo(nextTipo);
-                    if (nextTipo === 'picnic') {
+                    if (nextTipo === 'descanso') {
                       setHoraInicio('11:30');
                       setHoraFin('11:40');
                       setMinutos(10);
@@ -469,7 +469,7 @@ export const BreakOverrideManager: React.FC = () => {
                   }}
                   className="w-full h-9 rounded-md border border-input bg-background px-3 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
                 >
-                  <option value="picnic">Picnic / Descanso (10 min)</option>
+                  <option value="descanso">Descanso (10 min)</option>
                   <option value="comida">Comida Formal (60 min)</option>
                 </select>
               </div>

@@ -3,31 +3,21 @@ import {
   Calendar,
   Lock,
   Unlock,
-  Download,
   Plus,
-  FileSpreadsheet,
-  FileText,
-  Clock,
   Users,
-  AlertCircle,
-  CheckCircle2,
   Trash2,
   RefreshCw,
   Search,
-  ExternalLink,
   ChevronRight,
   ChevronLeft,
   ChevronDown,
   History,
-  Filter,
   ShieldCheck,
-  ShieldAlert,
-  Printer,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { PrenominaPanel } from '@/components/payroll/PrenominaPanel';
+import { hm } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import {
   Table,
@@ -39,70 +29,24 @@ import {
 } from '@/components/ui/table';
 import {
   getPayrollPeriods,
-  createPayrollPeriod,
+  createWeeklyPeriod,
   getPayrollPeriodDetail,
   closePayrollPeriod,
   reopenPayrollPeriod,
   deletePayrollPeriod,
-  downloadContpaqiLayout,
-  downloadAspelNoiLayout,
-  downloadPrenominaExcel,
-  downloadEmployeeAttendancePdf,
-  downloadPayrollPeriodBatchPdf,
 } from '@/api/payrollPeriods';
 import type {
   PayrollPeriod,
-  PayrollPeriodType,
   PayrollPeriodDetail,
 } from '@/types';
 
 // Helpers para cálculo de semanas ISO y predeterminados semanales
-function getISOWeekNumber(d: Date): number {
-  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  const dayNum = date.getUTCDay() || 7;
-  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(), 0, 1));
-  return Math.ceil((((date.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
-}
-
-function getMondaySundayDates(offsetWeeks: number = 0): { start: string; end: string; name: string } {
-  const now = new Date();
-  const day = now.getDay();
-  // Lunes de la semana seleccionada
-  const diff = now.getDate() - day + (day === 0 ? -6 : 1) + (offsetWeeks * 7);
-  const monday = new Date(now.getFullYear(), now.getMonth(), diff);
-  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
-
-  const weekNum = getISOWeekNumber(monday);
+/** Fecha local YYYY-MM-DD desplazada `offsetWeeks` semanas desde hoy. */
+function localDate(offsetWeeks = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetWeeks * 7);
   const pad = (n: number) => String(n).padStart(2, '0');
-
-  const startStr = `${monday.getFullYear()}-${pad(monday.getMonth() + 1)}-${pad(monday.getDate())}`;
-  const endStr = `${sunday.getFullYear()}-${pad(sunday.getMonth() + 1)}-${pad(sunday.getDate())}`;
-  const nameStr = `Semana ${weekNum} - ${monday.getFullYear()}`;
-  return { start: startStr, end: endStr, name: nameStr };
-}
-
-function getQuincenaDates(isSecondHalf: boolean = new Date().getDate() > 15): { start: string; end: string; name: string } {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const year = now.getFullYear();
-  const month = now.getMonth();
-  const monthName = now.toLocaleString('es-MX', { month: 'long' });
-
-  if (isSecondHalf) {
-    const lastDay = new Date(year, month + 1, 0).getDate();
-    return {
-      start: `${year}-${pad(month + 1)}-16`,
-      end: `${year}-${pad(month + 1)}-${lastDay}`,
-      name: `Quincena 2 ${monthName.charAt(0).toUpperCase() + monthName.slice(1)} ${year}`,
-    };
-  } else {
-    return {
-      start: `${year}-${pad(month + 1)}-01`,
-      end: `${year}-${pad(month + 1)}-15`,
-      name: `Quincena 1 ${monthName.charAt(0).toUpperCase() + monthName.slice(1)} ${year}`,
-    };
-  }
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 export const PayrollPeriodsManager: React.FC = () => {
@@ -111,7 +55,6 @@ export const PayrollPeriodsManager: React.FC = () => {
   const [periodDetail, setPeriodDetail] = useState<PayrollPeriodDetail | null>(null);
   const [loadingList, setLoadingList] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [isExporting, setIsExporting] = useState<string | null>(null);
   const [isClosing, setIsClosing] = useState(false);
   const [panelKey, setPanelKey] = useState(0);
   const notify = useCallback((text: string, type: 'success' | 'error') => setNotification({ text, type }), []);
@@ -119,7 +62,6 @@ export const PayrollPeriodsManager: React.FC = () => {
 
   // Filtros de navegación compacta
   const [filterYear, setFilterYear] = useState<string>('all');
-  const [filterType, setFilterType] = useState<string>('all');
 
   // Modal catálogo general de periodos
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
@@ -128,11 +70,7 @@ export const PayrollPeriodsManager: React.FC = () => {
 
   // Modal para nuevo periodo
   const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [newNombre, setNewNombre] = useState('');
-  const [newTipo, setNewTipo] = useState<PayrollPeriodType>('semanal');
-  const [newInicio, setNewInicio] = useState('');
-  const [newFin, setNewFin] = useState('');
-  const [newNotas, setNewNotas] = useState('');
+  const [newFecha, setNewFecha] = useState(localDate());
   const [isCreating, setIsCreating] = useState(false);
 
   // Filtro de búsqueda en la tabla consolidada de empleados
@@ -191,10 +129,9 @@ export const PayrollPeriodsManager: React.FC = () => {
   const visiblePeriods = useMemo(() => {
     return periods.filter(p => {
       if (filterYear !== 'all' && !p.fecha_inicio.startsWith(filterYear)) return false;
-      if (filterType !== 'all' && p.tipo !== filterType) return false;
       return true;
     });
-  }, [periods, filterYear, filterType]);
+  }, [periods, filterYear]);
 
   // Asegurar que si el periodo seleccionado no está en los visibles, se seleccione el primero
   useEffect(() => {
@@ -262,31 +199,17 @@ export const PayrollPeriodsManager: React.FC = () => {
   }, [periods, catalogSearch, catalogStatusFilter]);
 
   const handleOpenCreateModal = () => {
-    const def = getMondaySundayDates(0);
-    setNewTipo('semanal');
-    setNewInicio(def.start);
-    setNewFin(def.end);
-    setNewNombre(def.name);
-    setNewNotas('');
+    setNewFecha(localDate());
     setIsCreateOpen(true);
   };
 
   const handleCreatePeriod = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newNombre.trim()) return;
     setIsCreating(true);
     try {
-      const created = await createPayrollPeriod({
-        nombre: newNombre.trim(),
-        tipo: newTipo,
-        fecha_inicio: newInicio,
-        fecha_fin: newFin,
-        notas: newNotas.trim() || undefined,
-      });
+      const created = await createWeeklyPeriod(newFecha);
       setNotification({ text: `Periodo "${created.nombre}" creado exitosamente`, type: 'success' });
       setIsCreateOpen(false);
-      setNewNombre('');
-      setNewNotas('');
       await loadPeriods();
       setSelectedPeriodId(created.id);
     } catch (err: any) {
@@ -343,38 +266,6 @@ export const PayrollPeriodsManager: React.FC = () => {
       await loadPeriods();
     } catch (err: any) {
       setNotification({ text: err.message || 'Error al eliminar periodo', type: 'error' });
-    }
-  };
-
-  const handleExport = async (type: 'contpaqi' | 'noi' | 'excel' | 'pdf_batch', periodId: string) => {
-    setIsExporting(type);
-    try {
-      if (type === 'contpaqi') {
-        await downloadContpaqiLayout(periodId);
-        setNotification({ text: 'Layout CONTPAQi Nóminas descargado (.txt).', type: 'success' });
-      } else if (type === 'noi') {
-        await downloadAspelNoiLayout(periodId);
-        setNotification({ text: 'Layout Aspel NOI descargado (.txt).', type: 'success' });
-      } else if (type === 'excel') {
-        await downloadPrenominaExcel(periodId);
-        setNotification({ text: 'Pre-Nómina consolidada en Excel CSV descargada (.csv).', type: 'success' });
-      } else if (type === 'pdf_batch') {
-        await downloadPayrollPeriodBatchPdf(periodId);
-        setNotification({ text: 'Expediente de firmas en lote en PDF descargado (.pdf).', type: 'success' });
-      }
-    } catch (err: any) {
-      setNotification({ text: err.message || 'Error al descargar archivo', type: 'error' });
-    } finally {
-      setIsExporting(null);
-    }
-  };
-
-  const handleExportEmployeePdf = async (periodId: string, pin: string) => {
-    try {
-      await downloadEmployeeAttendancePdf(periodId, pin);
-      setNotification({ text: `Tarjeta checadora PDF descargada (PIN: ${pin}).`, type: 'success' });
-    } catch (err: any) {
-      setNotification({ text: err.message || 'Error al descargar tarjeta PDF', type: 'error' });
     }
   };
 
@@ -475,22 +366,6 @@ export const PayrollPeriodsManager: React.FC = () => {
                 {availableYears.map(yr => (
                   <option key={yr} value={yr} className="bg-card text-foreground">{yr}</option>
                 ))}
-              </select>
-            </div>
-
-            {/* Filtro por Tipo */}
-            <div className="flex items-center gap-1.5 bg-background/80 border border-border/80 rounded-lg px-2.5 py-1 text-xs">
-              <span className="text-[11px] text-muted-foreground font-medium">Tipo:</span>
-              <select
-                value={filterType}
-                onChange={e => setFilterType(e.target.value)}
-                className="bg-transparent text-xs font-bold text-foreground focus:outline-none cursor-pointer"
-              >
-                <option value="all" className="bg-card text-foreground">Todos</option>
-                <option value="semanal" className="bg-card text-foreground">Semanales (7d)</option>
-                <option value="quincenal" className="bg-card text-foreground">Quincenales (15d)</option>
-                <option value="catorcenal" className="bg-card text-foreground">Catorcenales (14d)</option>
-                <option value="mensual" className="bg-card text-foreground">Mensuales</option>
               </select>
             </div>
 
@@ -646,116 +521,26 @@ export const PayrollPeriodsManager: React.FC = () => {
 
             <PrenominaPanel periodId={selectedPeriod.id} status={selectedPeriod.status} refreshKey={`${panelKey}-${selectedPeriod.version}`} onNotify={notify} />
 
-            {/* Direct Exporters Bar */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="text-xs font-semibold text-muted-foreground">
-                Exportación Oficial a Nóminas & Expediente de Firmas:
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleExport('contpaqi', selectedPeriod.id)}
-                  disabled={isExporting !== null}
-                  className="h-8 text-xs flex items-center gap-1.5 border-blue-500/40 text-blue-400 hover:bg-blue-500/10 font-semibold"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>{isExporting === 'contpaqi' ? 'Generando...' : 'CONTPAQi Nóminas (.txt)'}</span>
-                </Button>
-
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleExport('noi', selectedPeriod.id)}
-                  disabled={isExporting !== null}
-                  className="h-8 text-xs flex items-center gap-1.5 border-amber-500/40 text-amber-400 hover:bg-amber-500/10 font-semibold"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>{isExporting === 'noi' ? 'Generando...' : 'Aspel NOI (.txt)'}</span>
-                </Button>
-
-                <Button
-                  size="sm"
-                  onClick={() => handleExport('excel', selectedPeriod.id)}
-                  disabled={isExporting !== null}
-                  className="h-8 text-xs flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold shadow-md shadow-emerald-600/20"
-                >
-                  <FileSpreadsheet className="h-3.5 w-3.5" />
-                  <span>{isExporting === 'excel' ? 'Descargando...' : 'Pre-Nómina Excel (.csv)'}</span>
-                </Button>
-
-                <Button
-                  size="sm"
-                  onClick={() => handleExport('pdf_batch', selectedPeriod.id)}
-                  disabled={isExporting !== null}
-                  className="h-8 text-xs flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold shadow-md shadow-indigo-600/20"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>{isExporting === 'pdf_batch' ? 'Generando PDF...' : 'Imprimir Lote Completo (PDF LFT)'}</span>
-                </Button>
-              </div>
-            </div>
           </div>
 
           {/* KPI Ribbon for Selected Period */}
           {periodDetail && periodDetail.totales && (
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-              <div className="rounded-xl border border-border/80 bg-card/60 p-3">
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Colaboradores</div>
-                <div className="text-lg font-bold font-mono text-foreground">
-                  {periodDetail.totales.total_colaboradores}
+              {([
+                ['Colaboradores', String(periodDetail.totales.total_colaboradores), 'text-foreground'],
+                ['Laborado (h:mm)', hm(periodDetail.totales.minutos_laborados), 'text-primary'],
+                ['No laborado', hm(periodDetail.totales.minutos_no_laborados), 'text-rose-400'],
+                ['Extra dobles', hm(periodDetail.totales.minutos_extra_dobles), 'text-blue-400'],
+                ['Extra triples', hm(periodDetail.totales.minutos_extra_triples), 'text-purple-400'],
+                ['Faltas', String(periodDetail.totales.faltas), 'text-rose-400'],
+                ['Retardos', String(periodDetail.totales.retardos), 'text-amber-400'],
+                ['Pendientes', String(periodDetail.totales.jornadas_pendientes), periodDetail.totales.jornadas_pendientes ? 'text-amber-400' : 'text-muted-foreground'],
+              ] as const).map(([label, value, color]) => (
+                <div key={label} className="rounded-xl border border-border/80 bg-card/60 p-3">
+                  <div className="text-[10px] text-muted-foreground uppercase font-semibold">{label}</div>
+                  <div className={`text-lg font-bold font-mono ${color}`}>{value}</div>
                 </div>
-              </div>
-
-              <div className="rounded-xl border border-border/80 bg-card/60 p-3">
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Horas Ordinarias</div>
-                <div className="text-lg font-bold font-mono text-primary">
-                  {periodDetail.totales.total_horas_trabajadas} hrs
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-border/80 bg-card/60 p-3">
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">HE Dobles (HE2)</div>
-                <div className="text-lg font-bold font-mono text-blue-400">
-                  {periodDetail.totales.total_horas_extra_dobles} hrs
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-border/80 bg-card/60 p-3">
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">HE Triples (HE3)</div>
-                <div className="text-lg font-bold font-mono text-purple-400">
-                  {periodDetail.totales.total_horas_extra_triples} hrs
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-border/80 bg-card/60 p-3">
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Incap. IMSS</div>
-                <div className="text-lg font-bold font-mono text-amber-400">
-                  {periodDetail.totales.total_incapacidades || 0}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-border/80 bg-card/60 p-3">
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Vacaciones</div>
-                <div className="text-lg font-bold font-mono text-sky-400">
-                  {periodDetail.totales.total_vacaciones || 0}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-border/80 bg-card/60 p-3">
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Total Faltas</div>
-                <div className="text-lg font-bold font-mono text-rose-400">
-                  {periodDetail.totales.total_faltas}
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-border/80 bg-card/60 p-3">
-                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Retardos</div>
-                <div className="text-lg font-bold font-mono text-amber-400">
-                  {periodDetail.totales.total_retardos}
-                </div>
-              </div>
+              ))}
             </div>
           )}
 
@@ -795,17 +580,16 @@ export const PayrollPeriodsManager: React.FC = () => {
                     <TableHead className="text-center">Incap. IMSS</TableHead>
                     <TableHead className="text-center">Vacaciones</TableHead>
                     <TableHead className="text-center">Retardos</TableHead>
-                    <TableHead className="text-center">Horas Efectivas</TableHead>
-                    <TableHead className="text-center">HE2 (Dobles)</TableHead>
-                    <TableHead className="text-center">HE3 (Triples)</TableHead>
-                    <TableHead className="text-center font-bold text-primary">Días Pagaderos</TableHead>
-                    <TableHead className="text-right">Tarjeta PDF</TableHead>
+                    <TableHead className="text-center">Laborado</TableHead>
+                    <TableHead className="text-center">No laborado</TableHead>
+                    <TableHead className="text-center">Extra dobles</TableHead>
+                    <TableHead className="text-center">Extra triples</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {loadingDetail ? (
                     <TableRow>
-                      <TableCell colSpan={15} className="h-32 text-center text-xs text-muted-foreground">
+                      <TableCell colSpan={14} className="h-32 text-center text-xs text-muted-foreground">
                         <div className="flex items-center justify-center space-x-2">
                           <RefreshCw className="h-4 w-4 animate-spin text-primary" />
                           <span>Calculando pre-nómina consolidada...</span>
@@ -814,7 +598,7 @@ export const PayrollPeriodsManager: React.FC = () => {
                     </TableRow>
                   ) : filteredEmployees.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={15} className="h-32 text-center text-xs text-muted-foreground">
+                      <TableCell colSpan={14} className="h-32 text-center text-xs text-muted-foreground">
                         No se encontraron empleados registrados en este periodo.
                       </TableCell>
                     </TableRow>
@@ -849,7 +633,7 @@ export const PayrollPeriodsManager: React.FC = () => {
                           {emp.faltas > 0 ? (
                             <span
                               className="text-rose-400 font-bold px-1.5 py-0.5 rounded bg-rose-500/10 cursor-help"
-                              title={`Injustificadas: ${emp.faltas_injustificadas ?? emp.faltas} | Justificadas: ${emp.faltas_justificadas ?? 0}`}
+                              title={`Injustificadas: ${emp.faltas} | Justificadas: ${emp.faltas_justificadas}`}
                             >
                               {emp.faltas}
                             </span>
@@ -878,34 +662,23 @@ export const PayrollPeriodsManager: React.FC = () => {
                         <TableCell className="text-center">
                           {emp.retardos > 0 ? (
                             <span className="text-amber-400 font-bold">
-                              {emp.retardos} ({emp.retardo_minutos_total}m)
+                              {emp.retardos} ({emp.minutos_retardo} min)
                             </span>
                           ) : (
                             <span className="text-muted-foreground">0</span>
                           )}
                         </TableCell>
                         <TableCell className="text-center font-bold text-foreground">
-                          {emp.horas_trabajadas_total.toFixed(2)} hrs
+                          {hm(emp.minutos_laborados)}
+                        </TableCell>
+                        <TableCell className="text-center text-rose-400 font-medium">
+                          {emp.minutos_no_laborados > 0 ? hm(emp.minutos_no_laborados) : '—'}
                         </TableCell>
                         <TableCell className="text-center text-blue-400 font-medium">
-                          {emp.horas_extra_dobles_total > 0 ? `${emp.horas_extra_dobles_total.toFixed(2)}h` : '—'}
+                          {emp.minutos_extra_dobles > 0 ? hm(emp.minutos_extra_dobles) : '—'}
                         </TableCell>
                         <TableCell className="text-center text-purple-400 font-medium">
-                          {emp.horas_extra_triples_total > 0 ? `${emp.horas_extra_triples_total.toFixed(2)}h` : '—'}
-                        </TableCell>
-                        <TableCell className="text-center font-bold text-emerald-400 bg-emerald-500/5 text-sm">
-                          {emp.dias_pagaderos.toFixed(1)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleExportEmployeePdf(selectedPeriod.id, emp.pin)}
-                            className="h-7 w-7 text-indigo-400 hover:text-indigo-300 hover:bg-indigo-500/10"
-                            title={`Descargar Tarjeta Checadora Oficial LFT de ${emp.employee_name}`}
-                          >
-                            <Printer className="h-3.5 w-3.5" />
-                          </Button>
+                          {emp.minutos_extra_triples > 0 ? hm(emp.minutos_extra_triples) : '—'}
                         </TableCell>
                       </TableRow>
                     ))
@@ -924,7 +697,7 @@ export const PayrollPeriodsManager: React.FC = () => {
             <div className="flex items-center justify-between border-b border-border/70 pb-3">
               <h3 className="text-base font-bold text-foreground flex items-center gap-2">
                 <Calendar className="h-5 w-5 text-primary" />
-                Nuevo Periodo de Nómina
+                Nueva semana de nómina
               </h3>
               <Button
                 variant="ghost"
@@ -936,161 +709,40 @@ export const PayrollPeriodsManager: React.FC = () => {
               </Button>
             </div>
 
-            {/* Atajos Rápidos de 1 Clic para Semanas */}
-            <div className="rounded-xl border border-primary/20 bg-primary/5 p-3 space-y-2">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-primary">
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Autocompletar Fechas con 1 clic:</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const def = getMondaySundayDates(0);
-                    setNewTipo('semanal');
-                    setNewInicio(def.start);
-                    setNewFin(def.end);
-                    setNewNombre(def.name);
-                  }}
-                  className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-card hover:border-primary transition-colors"
-                >
-                  📅 Semana Actual
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const def = getMondaySundayDates(1);
-                    setNewTipo('semanal');
-                    setNewInicio(def.start);
-                    setNewFin(def.end);
-                    setNewNombre(def.name);
-                  }}
-                  className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-card hover:border-primary transition-colors"
-                >
-                  ⏭ Siguiente Semana
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const def = getMondaySundayDates(-1);
-                    setNewTipo('semanal');
-                    setNewInicio(def.start);
-                    setNewFin(def.end);
-                    setNewNombre(def.name);
-                  }}
-                  className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-card hover:border-primary transition-colors"
-                >
-                  ⏮ Semana Pasada
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const def = getQuincenaDates();
-                    setNewTipo('quincenal');
-                    setNewInicio(def.start);
-                    setNewFin(def.end);
-                    setNewNombre(def.name);
-                  }}
-                  className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-card hover:border-primary transition-colors"
-                >
-                  Quincena Actual
-                </button>
-              </div>
-            </div>
-
             <form onSubmit={handleCreatePeriod} className="space-y-3.5">
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Tipo de Periodo</label>
-                <select
-                  value={newTipo}
-                  onChange={e => {
-                    const val = e.target.value as PayrollPeriodType;
-                    setNewTipo(val);
-                    if (val === 'semanal') {
-                      const def = getMondaySundayDates(0);
-                      setNewInicio(def.start);
-                      setNewFin(def.end);
-                      setNewNombre(def.name);
-                    } else if (val === 'quincenal') {
-                      const def = getQuincenaDates();
-                      setNewInicio(def.start);
-                      setNewFin(def.end);
-                      setNewNombre(def.name);
-                    }
-                  }}
-                  className="w-full rounded-lg border border-border/80 bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary cursor-pointer"
-                >
-                  <option value="semanal">Semanal (7 días)</option>
-                  <option value="quincenal">Quincenal (15 días)</option>
-                  <option value="catorcenal">Catorcenal (14 días)</option>
-                  <option value="mensual">Mensual</option>
-                </select>
+              <p className="text-xs text-muted-foreground">
+                La nómina es semanal: elige cualquier día y se crea la semana completa que lo contiene, según el día de
+                inicio de semana configurado en Cumplimiento.
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {([['Semana pasada', -1], ['Semana actual', 0], ['Siguiente semana', 1]] as const).map(([label, off]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    onClick={() => setNewFecha(localDate(off))}
+                    className="rounded-md border border-border/80 bg-background/80 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-card hover:border-primary transition-colors"
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
-
               <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Nombre del Periodo</label>
+                <label className="text-xs font-semibold text-foreground">Un día de la semana</label>
                 <input
-                  type="text"
+                  type="date"
                   required
-                  placeholder="Ej. Semana 42 - 2026 o Quincena 1 Octubre"
-                  value={newNombre}
-                  onChange={e => setNewNombre(e.target.value)}
-                  className="w-full rounded-lg border border-border/80 bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-foreground">Fecha Inicio</label>
-                  <input
-                    type="date"
-                    required
-                    value={newInicio}
-                    onChange={e => setNewInicio(e.target.value)}
-                    className="w-full rounded-lg border border-border/80 bg-background px-3 py-2 text-xs text-foreground font-mono focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-foreground">Fecha Fin</label>
-                  <input
-                    type="date"
-                    required
-                    value={newFin}
-                    onChange={e => setNewFin(e.target.value)}
-                    className="w-full rounded-lg border border-border/80 bg-background px-3 py-2 text-xs text-foreground font-mono focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-foreground">Notas (Opcional)</label>
-                <input
-                  type="text"
-                  placeholder="Observaciones de auditoría o de producción..."
-                  value={newNotas}
-                  onChange={e => setNewNotas(e.target.value)}
-                  className="w-full rounded-lg border border-border/80 bg-background px-3 py-2 text-xs text-foreground focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
+                  value={newFecha}
+                  onChange={e => setNewFecha(e.target.value)}
+                  className="w-full rounded-lg border border-border/80 bg-background px-3 py-2 text-xs text-foreground font-mono focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary"
                 />
               </div>
 
               <div className="flex items-center justify-end space-x-2 pt-3 border-t border-border/70">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsCreateOpen(false)}
-                  disabled={isCreating}
-                >
+                <Button type="button" variant="outline" size="sm" onClick={() => setIsCreateOpen(false)} disabled={isCreating}>
                   Cancelar
                 </Button>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={isCreating}
-                  className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium"
-                >
-                  {isCreating ? 'Creando...' : 'Crear Periodo'}
+                <Button type="submit" size="sm" disabled={isCreating} className="bg-primary hover:bg-primary/90 text-primary-foreground font-medium">
+                  {isCreating ? 'Creando...' : 'Crear semana'}
                 </Button>
               </div>
             </form>

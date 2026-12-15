@@ -53,8 +53,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
     absencesToday: 0,
     onTimeToday: 0,
     incidentsToday: 0,
-    totalHoursWorkedToday: 0,
-    totalOvertimeHoursToday: 0,
+    totalMinutesWorkedToday: 0,
+    totalOvertimeMinutesToday: 0,
     totalLateMinutesToday: 0,
     activeDevicesCount: 0,
     totalDevicesCount: 0,
@@ -324,8 +324,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-3">
         {/* Payroll Hours Metric Card */}
         <PayrollSummaryCard
-          totalHoursWorked={metrics.totalHoursWorkedToday}
-          totalOvertimeHours={metrics.totalOvertimeHoursToday}
+          totalMinutesWorked={metrics.totalMinutesWorkedToday}
+          totalOvertimeMinutes={metrics.totalOvertimeMinutesToday}
           totalLateMinutes={metrics.totalLateMinutesToday}
           totalEvaluated={metrics.activeEmployeesCount}
           onNavigateToOvertime={onNavigateToSchedules}

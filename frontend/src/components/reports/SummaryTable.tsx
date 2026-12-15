@@ -8,7 +8,7 @@ import {
   TableCell,
 } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
-import { formatTime, formatDate } from '@/lib/utils';
+import { formatTime, formatDate, hm } from '@/lib/utils';
 import type { AttendanceSummary, SummaryStatus } from '@/types';
 import { LogOut, Sparkles, Utensils } from 'lucide-react';
 
@@ -167,14 +167,14 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({ summaries }) => {
                 </TableCell>
 
                 <TableCell className="text-center font-mono text-xs font-bold text-foreground">
-                  {(Number(item.horas_trabajadas) || 0) > 0 ? `${(Number(item.horas_trabajadas) || 0).toFixed(2)}h` : '—'}
+                  {item.minutos_laborados > 0 ? hm(item.minutos_laborados) : '—'}
                 </TableCell>
 
                 <TableCell className="text-center font-mono text-xs text-muted-foreground">
-                  {(Number(item.horas_comida) || 0) > 0 ? (
+                  {item.minutos_comida > 0 ? (
                     <span className="flex items-center justify-center gap-1">
                       <Utensils className="h-3 w-3 text-amber-400" />
-                      {Number(item.horas_comida).toFixed(2)}h
+                      {hm(item.minutos_comida)}
                     </span>
                   ) : (
                     '—'
@@ -182,15 +182,15 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({ summaries }) => {
                 </TableCell>
 
                 <TableCell className="text-center font-mono text-xs">
-                  {(Number(item.horas_extra) || 0) > 0 ? (
+                  {item.minutos_extra_autorizados > 0 ? (
                     <span className="text-amber-400 font-bold flex items-center justify-center gap-0.5">
                       <Sparkles className="h-3 w-3 text-amber-400" />
-                      +{(Number(item.horas_extra) || 0).toFixed(2)}h
-                      {item.horas_extra_dobles && Number(item.horas_extra_dobles) > 0 && (
-                        <span className="text-[9px] text-emerald-400 font-sans ml-0.5">(doble)</span>
+                      +{hm(item.minutos_extra_autorizados)}
+                      {item.minutos_extra_dobles > 0 && (
+                        <span className="text-[9px] text-emerald-400 font-sans ml-0.5">({hm(item.minutos_extra_dobles)} doble)</span>
                       )}
-                      {item.horas_extra_triples && Number(item.horas_extra_triples) > 0 && (
-                        <span className="text-[9px] text-rose-400 font-sans ml-0.5">(triple)</span>
+                      {item.minutos_extra_triples > 0 && (
+                        <span className="text-[9px] text-rose-400 font-sans ml-0.5">({hm(item.minutos_extra_triples)} triple)</span>
                       )}
                     </span>
                   ) : (

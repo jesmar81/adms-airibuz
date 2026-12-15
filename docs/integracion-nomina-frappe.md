@@ -122,7 +122,7 @@ Además viene el catálogo `conceptos`. `clave_externa` es la clave que se captu
 | `DESCANSO_LABORADO` / `FESTIVO_LABORADO` | percepción | días | Arts. 73 y 75 de la LFT. |
 | `VACACIONES`, `PERMISO_CON_GOCE`, `FALTA_JUSTIFICADA`, `RETARDO` | informativo | días/eventos | No mueven dinero; sirven de soporte. |
 
-**Importante:** el campo `dias_pagaderos` de `prenomina.tiempos` es informativo. Descuenta **solo** con las incidencias; si usas ambos, descontarías dos veces.
+**Importante:** los descuentos y pagos se aplican **solo** con las incidencias; `prenomina.tiempos` es el detalle de la jornada para mostrarlo al trabajador.
 
 ### `prenomina.tiempos`
 

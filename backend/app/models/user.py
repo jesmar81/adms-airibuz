@@ -89,3 +89,9 @@ class BiometricUser(Base, TimestampMixin):
         uselist=False,
         cascade="all, delete-orphan",
     )
+
+    @property
+    def nombre_completo(self) -> str:
+        """Nombre para mostrar: nombre(s) y apellidos; si no hay, el del reloj; si no, el PIN."""
+        nombre = " ".join(x for x in (self.nombres, self.apellido_paterno, self.apellido_materno) if x)
+        return nombre or self.nombre_reloj or self.name or f"PIN {self.pin}"

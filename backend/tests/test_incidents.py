@@ -1,6 +1,5 @@
 import uuid
 from datetime import date, datetime, timezone
-from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
@@ -247,4 +246,4 @@ async def test_summary_calculator_applies_approved_incapacidad():
     assert upserted_values.get("tipo_incidencia") == "incapacidad_enfermedad_general"
     assert upserted_values.get("numero_incapacidad_imss") == "EG-11223344"
     assert upserted_values.get("con_goce_sueldo") is False
-    assert upserted_values.get("horas_trabajadas") == Decimal("0.00")
+    assert upserted_values.get("minutos_laborados") == 0

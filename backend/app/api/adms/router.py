@@ -300,18 +300,10 @@ async def handle_cdata_post(
             b_user = res_user.scalar_one_or_none()
 
             if not b_user:
-                # Si el usuario no existía, crearlo
-                b_user = BiometricUser(
-                    id=uuid.uuid4(),
-                    device_id=device.id,
-                    pin=fp.pin,
-                    name=f"Usuario {fp.pin}",
-                    created_at=datetime.now(timezone.utc),
-                    updated_at=datetime.now(timezone.utc),
-                )
-                db.add(b_user)
+                # Persona enrolada en un reloj distinto al suyo: se copia su ficha (no un "Usuario N" vacío)
+                from app.services.enrollment import ensure_user_on_device
+                b_user, _ = await ensure_user_on_device(db, fp.pin, device.id)
                 await db.commit()
-                await db.refresh(b_user)
 
             encrypted_template = encrypt_template(fp.tmp)
 

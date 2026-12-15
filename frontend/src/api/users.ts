@@ -44,21 +44,52 @@ export async function deleteUser(pin: string): Promise<{ success: boolean }> {
   });
 }
 
-export async function enrollFingerprint(
-  pin: string,
-  deviceId: string,
-  fid: number
-): Promise<{ success: boolean; message: string }> {
-  return await apiClient<{ success: boolean; message: string }>(`/users/${pin}/enroll-fingerprint`, {
+export type EnrollStage =
+  | 'en_cola'
+  | 'en_reloj'
+  | 'aceptada_sin_plantilla'
+  | 'aceptada'
+  | 'verificada'
+  | 'rechazada'
+  | 'sin_respuesta';
+
+export interface EnrollStatus {
+  command_id: string;
+  pin: string;
+  fid: number;
+  device_id: string;
+  reloj: string | null;
+  reloj_en_linea: boolean;
+  etapa: EnrollStage;
+  mensaje: string;
+  codigo_reloj: number | null;
+  creada_en: string;
+  enviada_en: string | null;
+  respondida_en: string | null;
+  plantilla: { tamano_bytes: number; recibida_en: string } | null;
+  verificacion: { checada_en: string } | null;
+  alta_en_reloj?: boolean;
+}
+
+/** Encola el enrolamiento de UN dedo y devuelve su estado inicial (para seguirlo en vivo). */
+export async function enrollFingerprint(pin: string, deviceId: string, fid: number): Promise<EnrollStatus> {
+  return await apiClient<EnrollStatus>(`/users/${encodeURIComponent(pin)}/enroll-fingerprint`, {
     method: 'POST',
-    body: JSON.stringify({
-      device_id: deviceId,
-      fid,
-      retry: 3,
-      overwrite: 1,
-    }),
+    body: JSON.stringify({ device_id: deviceId, fid, retry: 3, overwrite: 1 }),
   });
 }
+
+export const getEnrollStatus = (commandId: string) => apiClient<EnrollStatus>(`/users/enroll-commands/${commandId}`);
+
+export interface DeviceFingerprints {
+  device_id: string;
+  fids: number[];
+  plantillas: { fid: number; tamano_bytes: number; actualizada_en: string }[];
+}
+
+/** Dedos enrolados de la persona en cada reloj. */
+export const getFingerprintsByDevice = (pin: string) =>
+  apiClient<DeviceFingerprints[]>(`/users/${encodeURIComponent(pin)}/fingerprints`);
 
 export async function downloadUserImportTemplate(): Promise<Blob> {
   return await apiDownloadBlob('/users/import/template');

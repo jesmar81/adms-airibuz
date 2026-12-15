@@ -205,15 +205,14 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
                 "entrada": _local_iso(s.entrada),
                 "salida": _local_iso(s.salida),
                 "checadas": punches.get((pin, s.fecha), []),
-                "minutos_laborados": int((s.laborado_segundos or 0) // 60),
-                "minutos_comida": int((s.comida_segundos or 0) // 60),
-                "minutos_retardo": int(s.minutos_retardo_descontados or 0),
+                "minutos_laborados": int(s.minutos_laborados or 0),
+                "minutos_comida": int(s.minutos_comida or 0),
+                "minutos_retardo": int(s.retardo_minutos or 0),
                 "minutos_salida_anticipada": int(s.minutos_salida_anticipada or 0),
                 "minutos_no_laborados": int(s.minutos_no_laborados or 0),
                 "minutos_extra_autorizados": int(s.minutos_extra_autorizados or 0),
                 "minutos_extra_dobles": int(s.minutos_extra_dobles or 0),
                 "minutos_extra_triples": int(s.minutos_extra_triples or 0),
-                "dias_pagaderos": str(s.dias_pagaderos),
                 "es_festivo": bool(s.es_festivo),
                 "es_domingo": s.fecha.isoweekday() == 7,
                 "folio_imss": s.numero_incapacidad_imss,
@@ -222,9 +221,7 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
                 "alertas_legales": list(s.alertas_legales or []),
             })
         incidencias = incidencias_from_days(dias, concepts)
-        nombre = None
-        if u is not None:
-            nombre = " ".join(x for x in (u.nombres, u.apellido_paterno, u.apellido_materno) if x) or u.nombre_reloj or u.name
+        nombre = u.nombre_completo if u is not None else None
         empleados.append({
             "pin": pin,
             "numero_trabajador": u.numero_trabajador if u else None,
