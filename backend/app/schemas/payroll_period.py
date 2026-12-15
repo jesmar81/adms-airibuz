@@ -21,6 +21,11 @@ class PayrollPeriodResponse(PayrollPeriodBase):
     status: str = "abierto"  # 'abierto', 'cerrado'
     cerrado_por: Optional[str] = None
     cerrado_at: Optional[datetime] = None
+    version: Optional[int] = 0
+    motivo_reapertura: Optional[str] = None
+    reabierto_por: Optional[str] = None
+    reabierto_at: Optional[datetime] = None
+    enviado_at: Optional[datetime] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.schedules import crontab
 from app.core.config import settings
 
 celery_app = Celery(
@@ -9,6 +10,8 @@ celery_app = Celery(
         "app.workers.tasks.attendance_processor",
         "app.workers.tasks.summary_calculator",
         "app.workers.tasks.device_monitor",
+        "app.workers.tasks.integrity_tasks",
+        "app.workers.tasks.webhook_tasks",
     ],
 )
 
@@ -27,6 +30,19 @@ celery_app.conf.update(
         "daily-midnight-summary-closure": {
             "task": "calculate_daily_summary_task",
             "schedule": 3600.0,  # Cada hora o a las 00:05
+        },
+        # Registro electrónico de jornada: sello de tiempo RFC 3161 diario de la bitácora
+        "integrity-daily-seal": {
+            "task": "integrity_daily_seal_task",
+            "schedule": crontab(hour=settings.INTEGRITY_SEAL_HOUR, minute=settings.INTEGRITY_SEAL_MINUTE),
+        },
+        "prenomina-webhooks-dispatch": {
+            "task": "dispatch_due_webhooks_task",
+            "schedule": 120.0,
+        },
+        "integrity-retry-pending-seals": {
+            "task": "integrity_retry_pending_seals_task",
+            "schedule": crontab(minute=45),
         },
     },
 )

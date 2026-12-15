@@ -3,6 +3,7 @@
 // ==========================================
 
 export type DeviceStatus = 'online' | 'offline';
+export type DeviceAuthorizationStatus = 'authorized' | 'pending' | 'blocked';
 
 export interface Device {
   id: string;
@@ -19,6 +20,10 @@ export interface Device {
   txn_count: number;
   last_seen: string | null;
   status: DeviceStatus;
+  authorization_status?: DeviceAuthorizationStatus;
+  blocked_reason?: string | null;
+  authorized_at?: string | null;
+  blocked_at?: string | null;
 }
 
 export type CommandState = 'pending' | 'sent' | 'confirmed' | 'failed';
@@ -264,11 +269,80 @@ export interface DashboardMetrics {
   };
 }
 
+export type AppRole = 'superadmin' | 'admin' | 'rh' | 'supervisor' | 'auditor' | 'consulta' | 'custom' | string;
+
 export interface AuthUser {
   id: string;
   username: string;
   full_name: string;
-  role: 'admin' | 'supervisor' | 'auditor';
+  role: AppRole;
+  is_active?: boolean;
+  is_superadmin?: boolean;
+  can_view_sensitive?: boolean;
+  permissions?: Record<string, string[]>;
+  last_login_at?: string | null;
+}
+
+export interface SystemUser {
+  id: string;
+  username: string;
+  full_name: string;
+  role: AppRole;
+  is_active: boolean;
+  is_superadmin: boolean;
+  can_view_sensitive: boolean;
+  permissions: Record<string, string[]>;
+  last_login_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SystemUserCreate {
+  username: string;
+  password: string;
+  full_name: string;
+  role: AppRole;
+  is_active?: boolean;
+  can_view_sensitive?: boolean;
+  permissions?: Record<string, string[]>;
+}
+
+export interface SystemUserUpdate {
+  full_name?: string;
+  role?: AppRole;
+  password?: string;
+  is_active?: boolean;
+  can_view_sensitive?: boolean;
+  permissions?: Record<string, string[]>;
+}
+
+export interface APIKey {
+  id: string;
+  user_id: string;
+  name: string;
+  key_prefix: string;
+  scopes?: string[] | null;
+  is_active: boolean;
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  created_at: string;
+}
+
+export interface APIKeyCreate {
+  name: string;
+  scopes?: string[];
+  expires_in_days?: number;
+}
+
+export interface APIKeyCreated extends APIKey {
+  plain_key: string;
+}
+
+export interface RoleCatalog {
+  sections: string[];
+  actions: string[];
+  roles: Record<string, Record<string, string[]>>;
+  section_descriptions: Record<string, string>;
 }
 
 export interface LoginResponse {
@@ -350,7 +424,7 @@ export interface AttendanceManualUpdate {
 // ==========================================
 
 export type PayrollPeriodType = 'semanal' | 'quincenal' | 'catorcenal' | 'mensual';
-export type PayrollPeriodStatus = 'abierto' | 'cerrado';
+export type PayrollPeriodStatus = 'abierto' | 'cerrado' | 'enviado';
 
 export interface PayrollPeriod {
   id: string;
@@ -362,6 +436,11 @@ export interface PayrollPeriod {
   cerrado_por?: string | null;
   cerrado_at?: string | null;
   notas?: string | null;
+  version?: number;
+  motivo_reapertura?: string | null;
+  reabierto_por?: string | null;
+  reabierto_at?: string | null;
+  enviado_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }

@@ -1,4 +1,4 @@
-import { apiClient } from './client';
+import { apiClient, apiDownloadBlob } from './client';
 import type { BiometricUser } from '@/types';
 
 export async function getUsers(params?: { search?: string; device_id?: string }): Promise<{ total: number; items: BiometricUser[] }> {
@@ -61,12 +61,7 @@ export async function enrollFingerprint(
 }
 
 export async function downloadUserImportTemplate(): Promise<Blob> {
-  const token = localStorage.getItem('token');
-  const res = await fetch('/api/v1/users/import/template', {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!res.ok) throw new Error('Error al descargar plantilla de trabajadores');
-  return await res.blob();
+  return await apiDownloadBlob('/users/import/template');
 }
 
 export async function importUsers(data: import('@/types').UserImportRequest): Promise<import('@/types').UserImportResponse> {

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_optional_current_user, get_db
 from app.models.incident import EmployeeIncident
 from app.models.user import BiometricUser
 from app.models.vacation import VacationInitialBalance
@@ -187,7 +187,7 @@ async def create_vacation_request(
 
 @router.get("/import/template", status_code=status.HTTP_200_OK)
 async def get_vacation_import_template(
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: Optional[UserProfile] = Depends(get_optional_current_user),
 ):
     """
     Descarga una plantilla CSV para importación de saldos iniciales / vacaciones restantes con UTF-8 BOM.

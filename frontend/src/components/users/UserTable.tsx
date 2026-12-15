@@ -11,6 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
+import { PermissionGate } from '@/components/common/PermissionGate';
 import type { BiometricUser } from '@/types';
 
 interface UserTableProps {
@@ -226,46 +227,52 @@ export const UserTable: React.FC<UserTableProps> = ({
                   <TableCell className="text-right">
                     <div className="flex items-center justify-end space-x-1">
                       {onAssignShift && (
+                        <PermissionGate section="schedules" action="update">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => onAssignShift(user)}
+                            className="h-7 px-2 text-xs text-primary hover:bg-primary/10"
+                            title="Asignar horario de turno a este trabajador"
+                          >
+                            <CalendarClock className="h-3 w-3 mr-1" />
+                            Turno
+                          </Button>
+                        </PermissionGate>
+                      )}
+                      <PermissionGate section="employees" action="update">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => onEnrollFingerprint(user)}
+                          className="h-7 px-2 text-xs border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
+                          title="Enrolar huella digital en sensor SilkID"
+                        >
+                          <Fingerprint className="h-3 w-3 mr-1" />
+                          Enrolar
+                        </Button>
                         <Button
                           size="sm"
                           variant="ghost"
-                          onClick={() => onAssignShift(user)}
-                          className="h-7 px-2 text-xs text-primary hover:bg-primary/10"
-                          title="Asignar horario de turno a este trabajador"
+                          onClick={() => onEditUser(user)}
+                          className="h-7 px-2 text-xs text-foreground hover:bg-muted"
+                          title="Editar ficha laboral y datos de México"
                         >
-                          <CalendarClock className="h-3 w-3 mr-1" />
-                          Turno
+                          <Edit2 className="h-3 w-3 mr-1" />
+                          Editar
                         </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => onEnrollFingerprint(user)}
-                        className="h-7 px-2 text-xs border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
-                        title="Enrolar huella digital en sensor SilkID"
-                      >
-                        <Fingerprint className="h-3 w-3 mr-1" />
-                        Enrolar
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onEditUser(user)}
-                        className="h-7 px-2 text-xs text-foreground hover:bg-muted"
-                        title="Editar ficha laboral y datos de México"
-                      >
-                        <Edit2 className="h-3 w-3 mr-1" />
-                        Editar
-                      </Button>
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => onDeleteUser(user)}
-                        className="h-7 w-7 text-muted-foreground hover:text-rose-400"
-                        title="Dar de baja en base de datos y reloj"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                      </PermissionGate>
+                      <PermissionGate section="employees" action="delete">
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          onClick={() => onDeleteUser(user)}
+                          className="h-7 w-7 text-muted-foreground hover:text-rose-400"
+                          title="Dar de baja en base de datos y reloj"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </PermissionGate>
                     </div>
                   </TableCell>
                 </TableRow>

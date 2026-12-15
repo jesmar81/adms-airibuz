@@ -67,6 +67,14 @@ class Settings(BaseSettings):
         description="Límite máximo acumulado de horas extra dobles permitidas por semana laboral",
     )
 
+    # Sellado de tiempo RFC 3161 del registro electrónico de jornada (solo se envía un hash SHA-256)
+    TSA_URLS: str = Field(
+        default="https://freetsa.org/tsr,http://timestamp.digicert.com",
+        description="Autoridades de sellado de tiempo RFC 3161, separadas por coma (se usa la primera que responda)",
+    )
+    INTEGRITY_SEAL_HOUR: int = Field(default=0, description="Hora local (0-23) del sello diario de la bitácora")
+    INTEGRITY_SEAL_MINUTE: int = Field(default=20, description="Minuto del sello diario de la bitácora")
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

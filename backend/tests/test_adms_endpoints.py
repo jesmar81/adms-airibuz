@@ -17,6 +17,7 @@ def mock_db_session():
     mock_device = Device(
         sn=TEST_SN,
         status=DeviceStatus.ONLINE,
+        authorization_status="authorized",
         timezone="America/Mexico_City",
     )
 
@@ -89,7 +90,7 @@ def test_getrequest_idle_endpoint(client: TestClient, mock_db_session):
     """Valida GET /iclock/getrequest?SN=... cuando no hay comandos pendientes (devuelve OK)."""
     # En el mock, mock_result.scalar_one_or_none devolverá None para la consulta de comando
     mock_res_device = MagicMock()
-    mock_res_device.scalar_one_or_none.return_value = Device(sn=TEST_SN, status=DeviceStatus.ONLINE)
+    mock_res_device.scalar_one_or_none.return_value = Device(sn=TEST_SN, status=DeviceStatus.ONLINE, authorization_status="authorized")
 
     mock_res_empty = MagicMock()
     mock_res_empty.scalar_one_or_none.return_value = None
@@ -118,5 +119,44 @@ def test_devicecmd_post_endpoint(client: TestClient, mock_db_session):
 
         assert response.status_code == 200
         assert response.text.strip() == "OK"
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_quarantine_device_handshake_rejected(client: TestClient, mock_db_session):
+    """Valida que un reloj checador en cuarentena (pending) sea rechazado con 403."""
+    mock_pending_dev = Device(sn="NEW-CLOCK-001", status=DeviceStatus.OFFLINE, authorization_status="pending")
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = mock_pending_dev
+    mock_db_session.execute.return_value = mock_result
+    app.dependency_overrides[get_async_session] = lambda: mock_db_session
+
+    try:
+        url = "/iclock/cdata?SN=NEW-CLOCK-001&options=all"
+        response = client.get(url)
+        assert response.status_code == 403
+        assert "CUARENTENA" in response.text
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_blacklisted_device_connection_aborted(client: TestClient, mock_db_session):
+    """Valida que un reloj en lista negra (blocked) sea rechazado de inmediato con 403."""
+    mock_blocked_dev = Device(
+        sn="HACKER-CLOCK-666",
+        status=DeviceStatus.OFFLINE,
+        authorization_status="blocked",
+        blocked_reason="Dispositivo falsificado detectado",
+    )
+    mock_result = MagicMock()
+    mock_result.scalar_one_or_none.return_value = mock_blocked_dev
+    mock_db_session.execute.return_value = mock_result
+    app.dependency_overrides[get_async_session] = lambda: mock_db_session
+
+    try:
+        url = "/iclock/cdata?SN=HACKER-CLOCK-666&options=all"
+        response = client.get(url)
+        assert response.status_code == 403
+        assert "LISTA NEGRA" in response.json()["detail"]
     finally:
         app.dependency_overrides.clear()

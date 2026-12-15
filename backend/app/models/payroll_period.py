@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 from typing import Optional
-from sqlalchemy import String, Date, DateTime, Text
+from sqlalchemy import String, Date, DateTime, Text, Integer
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, TimestampMixin
@@ -23,3 +23,8 @@ class PayrollPeriod(Base, TimestampMixin):
     cerrado_por: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     cerrado_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     notas: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    motivo_reapertura: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    reabierto_por: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    reabierto_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    enviado_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

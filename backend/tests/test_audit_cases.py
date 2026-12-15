@@ -86,6 +86,10 @@ async def test_audit_case_1a_double_punch_with_real_exit():
         async def execute(self, stmt):
             s = str(stmt)
             m = MagicMock()
+            if "FROM payroll_periods" in s or "FROM app_settings" in s or "FROM shift_day_schedules" in s or "FROM attendance_adjustments" in s:
+                m.scalar_one_or_none.return_value = None
+                m.scalars.return_value.all.return_value = []
+                return m
             if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
             elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
             elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
@@ -159,6 +163,10 @@ async def test_audit_case_1b_double_punch_without_real_exit():
         async def execute(self, stmt):
             s = str(stmt)
             m = MagicMock()
+            if "FROM payroll_periods" in s or "FROM app_settings" in s or "FROM shift_day_schedules" in s or "FROM attendance_adjustments" in s:
+                m.scalar_one_or_none.return_value = None
+                m.scalars.return_value.all.return_value = []
+                return m
             if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
             elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
             elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
@@ -234,6 +242,10 @@ async def test_audit_case_2_cross_midnight_night_shift_correct_hours():
         async def execute(self, stmt):
             s = str(stmt)
             m = MagicMock()
+            if "FROM payroll_periods" in s or "FROM app_settings" in s or "FROM shift_day_schedules" in s or "FROM attendance_adjustments" in s:
+                m.scalar_one_or_none.return_value = None
+                m.scalars.return_value.all.return_value = []
+                return m
             if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
             elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
             elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
@@ -279,6 +291,10 @@ async def test_audit_case_2_cross_midnight_night_shift_correct_hours():
         async def execute(self, stmt):
             s = str(stmt)
             m = MagicMock()
+            if "FROM payroll_periods" in s or "FROM app_settings" in s or "FROM shift_day_schedules" in s or "FROM attendance_adjustments" in s:
+                m.scalar_one_or_none.return_value = None
+                m.scalars.return_value.all.return_value = []
+                return m
             if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
             elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
             elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
@@ -351,6 +367,10 @@ async def test_audit_case_3_retardo_mayor_preserves_paid_day_wage():
         async def execute(self, stmt):
             s = str(stmt)
             m = MagicMock()
+            if "FROM payroll_periods" in s or "FROM app_settings" in s or "FROM shift_day_schedules" in s or "FROM attendance_adjustments" in s:
+                m.scalar_one_or_none.return_value = None
+                m.scalars.return_value.all.return_value = []
+                return m
             if "FROM biometric_users" in s:
                 m.scalars.return_value.all.return_value = [user]
             elif "FROM attendance_summaries" in s:
@@ -418,15 +438,18 @@ async def test_audit_case_4_overtime_respects_9h_weekly_cap():
         motivo="Cierre",
     )
 
-    # Resumen previo en la misma semana con 8.0 horas dobles acumuladas
-    mock_prev_summary = AttendanceSummary(
-        id=uuid.uuid4(),
-        biometric_user_id=user_id,
-        employee_pin="9004",
-        fecha=date(2026, 10, 21),
-        horas_extra_dobles=Decimal("8.00"),
-        horas_extra_triples=Decimal("0.00"),
-    )
+    # Semana (lunes a domingo): lunes 4h y martes 4h autorizadas (8h dobles) + hoy 3h.
+    monday = target_date - timedelta(days=target_date.weekday())
+    ot_mon = OvertimeAuthorization(id=uuid.uuid4(), biometric_user_id=user_id, fecha=monday,
+                                   horas_autorizadas=Decimal("4.00"), tipo="doble", status="aprobado")
+    ot_tue = OvertimeAuthorization(id=uuid.uuid4(), biometric_user_id=user_id, fecha=monday + timedelta(days=1),
+                                   horas_autorizadas=Decimal("4.00"), tipo="doble", status="aprobado")
+    week_sums = [
+        AttendanceSummary(id=uuid.uuid4(), biometric_user_id=user_id, employee_pin="9004", fecha=f,
+                          laborado_segundos=8 * 3600)
+        for f in (monday, monday + timedelta(days=1), target_date)
+    ]
+    today_sum = week_sums[-1]
 
     upserted = {}
 
@@ -436,11 +459,15 @@ async def test_audit_case_4_overtime_respects_9h_weekly_cap():
         async def execute(self, stmt):
             s = str(stmt)
             m = MagicMock()
+            if "FROM payroll_periods" in s or "FROM app_settings" in s or "FROM shift_day_schedules" in s or "FROM attendance_adjustments" in s:
+                m.scalar_one_or_none.return_value = None
+                m.scalars.return_value.all.return_value = []
+                return m
             if "INSERT INTO attendance_summaries" in s:
                 nonlocal upserted
                 upserted = stmt.compile().params
             elif "FROM attendance_summaries" in s:
-                m.scalars.return_value.all.return_value = [mock_prev_summary]
+                m.scalars.return_value.all.return_value = week_sums
             elif "FROM holidays" in s: m.scalar_one_or_none.return_value = None
             elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [mock_user]
             elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
@@ -449,7 +476,7 @@ async def test_audit_case_4_overtime_respects_9h_weekly_cap():
             elif "FROM break_schedule_overrides" in s: m.scalars.return_value.all.return_value = []
             elif "FROM overtime_authorizations" in s:
                 m.scalar_one_or_none.return_value = mock_ot
-                m.scalars.return_value.all.return_value = [mock_ot]
+                m.scalars.return_value.all.return_value = [ot_mon, ot_tue, mock_ot]
             return m
         async def commit(self): pass
         async def flush(self): pass
@@ -457,9 +484,13 @@ async def test_audit_case_4_overtime_respects_9h_weekly_cap():
     with patch("app.workers.tasks.summary_calculator.AsyncWorkerSessionLocal", return_value=MockSession()):
         await calculate_daily_summary_async(target_date, employee_pin="9004")
 
-    # AFIRMACIÓN CORRECTA (Debe respetar tope semanal y no poner 3.0 dobles y 0 triples):
-    assert upserted.get("horas_extra_dobles") == Decimal("1.00")
-    assert upserted.get("horas_extra_triples") == Decimal("2.00")
+    # Tope semanal 9h dobles (2026): lunes 4 + martes 4 + hoy 1 = 9 dobles; las 2h restantes de hoy son triples.
+    assert upserted.get("minutos_extra_autorizados") == 180
+    assert today_sum.minutos_extra_dobles == 60
+    assert today_sum.minutos_extra_triples == 120
+    assert today_sum.horas_extra_dobles == Decimal("1.00")
+    assert today_sum.horas_extra_triples == Decimal("2.00")
+    assert week_sums[0].minutos_extra_dobles == 240 and week_sums[1].minutos_extra_dobles == 240
 
 
 @pytest.mark.asyncio
@@ -557,6 +588,10 @@ async def test_audit_case_blocking_a1_rebote_sin_salida_flags_pendiente_revision
         async def execute(self, stmt):
             s = str(stmt)
             m = MagicMock()
+            if "FROM payroll_periods" in s or "FROM app_settings" in s or "FROM shift_day_schedules" in s or "FROM attendance_adjustments" in s:
+                m.scalar_one_or_none.return_value = None
+                m.scalars.return_value.all.return_value = []
+                return m
             if "FROM holidays" in s: m.scalar_one_or_none.return_value = None
             elif "FROM biometric_users" in s: m.scalars.return_value.all.return_value = [user]
             elif "FROM employee_incidents" in s: m.scalar_one_or_none.return_value = None
@@ -603,6 +638,10 @@ async def test_audit_case_blocking_a1_rebote_sin_salida_flags_pendiente_revision
         async def execute(self, stmt):
             s = str(stmt)
             m = MagicMock()
+            if "FROM payroll_periods" in s or "FROM app_settings" in s or "FROM shift_day_schedules" in s or "FROM attendance_adjustments" in s:
+                m.scalar_one_or_none.return_value = None
+                m.scalars.return_value.all.return_value = []
+                return m
             if "FROM biometric_users" in s:
                 m.scalars.return_value.all.return_value = [user]
             elif "FROM attendance_summaries" in s:

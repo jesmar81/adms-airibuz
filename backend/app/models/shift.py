@@ -37,6 +37,12 @@ class Shift(Base, TimestampMixin):
     summaries: Mapped[List["AttendanceSummary"]] = relationship(back_populates="shift")
     break_overrides: Mapped[List["BreakScheduleOverride"]] = relationship(back_populates="shift")
     break_configs: Mapped[List["ShiftBreakConfig"]] = relationship("ShiftBreakConfig", back_populates="shift")
+    day_schedules: Mapped[List["ShiftDaySchedule"]] = relationship(
+        "ShiftDaySchedule",
+        back_populates="shift",
+        cascade="all, delete-orphan",
+        order_by="ShiftDaySchedule.dia_semana",
+    )
 
 
 class UserShift(Base, TimestampMixin):

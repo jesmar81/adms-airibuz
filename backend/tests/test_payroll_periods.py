@@ -175,17 +175,35 @@ def test_payroll_period_crud_endpoints(client: TestClient, supervisor_user):
         assert data["nombre"] == "Semana 42 - 2026"
         assert data["tipo"] == "semanal"
 
-        # 2. Cerrar periodo
-        res_close = client.put(f"/api/v1/payroll-periods/{period_id}/close")
-        assert res_close.status_code == 200
+        # 2. Cerrar periodo: recalcula la semana, congela la versión 1 y genera acuses/entregas
+        with patch("app.workers.tasks.summary_calculator.calculate_daily_summary_async", new_callable=AsyncMock) as calc, \
+             patch("app.services.prenomina.build_period_payload", new_callable=AsyncMock,
+                   return_value={"empleados": [], "periodo": {}}), \
+             patch("app.services.acknowledgments.create_acknowledgments", new_callable=AsyncMock), \
+             patch("app.services.webhooks.create_deliveries", new_callable=AsyncMock, return_value=[]):
+            res_close = client.put(f"/api/v1/payroll-periods/{period_id}/close")
+        assert res_close.status_code == 200, res_close.text
+        assert calc.await_count == 7  # 12 al 18 de octubre
         assert mock_period.status == "cerrado"
+        assert mock_period.version == 1
         assert mock_period.cerrado_por == "Supervisor de Planta"
 
-        # 3. Reabrir periodo
-        res_reopen = client.put(f"/api/v1/payroll-periods/{period_id}/reopen")
+        # 3. Reabrir sin motivo o sin rol admin: rechazado
+        assert client.put(f"/api/v1/payroll-periods/{period_id}/reopen", json={}).status_code == 422
+        res_forbidden = client.put(f"/api/v1/payroll-periods/{period_id}/reopen", json={"motivo": "Corrección de checada omitida"})
+        assert res_forbidden.status_code == 403
+
+        # 4. Reabrir como admin con motivo
+        app.dependency_overrides[get_current_user] = lambda: UserProfile(
+            id=uuid.uuid4(), username="admin@empresa.com", full_name="Admin", role="admin")
+        res_reopen = client.put(f"/api/v1/payroll-periods/{period_id}/reopen", json={"motivo": "Corrección de checada omitida"})
         assert res_reopen.status_code == 200
         assert mock_period.status == "abierto"
         assert mock_period.cerrado_por is None
+        assert mock_period.motivo_reapertura == "Corrección de checada omitida"
+
+        # 5. Un periodo con versiones cerradas no se puede borrar
+        assert client.delete(f"/api/v1/payroll-periods/{period_id}").status_code == 409
 
     finally:
         app.dependency_overrides.clear()
@@ -207,7 +225,13 @@ def test_manual_punch_create_and_delete(mock_calc, client: TestClient, superviso
     # Configurar mock execute para retorno de usuario
     mock_result_user = MagicMock()
     mock_result_user.scalar_one_or_none.return_value = mock_user
-    mock_db.execute.return_value = mock_result_user
+    mock_result_open = MagicMock()
+    mock_result_open.scalar_one_or_none.return_value = None  # sin periodo cerrado
+
+    async def _execute(stmt, *a, **k):
+        return mock_result_open if "FROM payroll_periods" in str(stmt) else mock_result_user
+
+    mock_db.execute.side_effect = _execute
     mock_db.commit = AsyncMock()
     mock_db.refresh = AsyncMock()
 

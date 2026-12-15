@@ -30,3 +30,22 @@ export async function getDeviceCommands(deviceId: string): Promise<DeviceCommand
     return [];
   }
 }
+
+export async function authorizeDevice(deviceId: string): Promise<Device> {
+  return await apiClient<Device>(`/devices/${deviceId}/authorize`, {
+    method: 'POST',
+  });
+}
+
+export async function blockDevice(deviceId: string, reason?: string): Promise<Device> {
+  return await apiClient<Device>(`/devices/${deviceId}/block`, {
+    method: 'POST',
+    body: JSON.stringify({ reason: reason || 'Bloqueado por el administrador' }),
+  });
+}
+
+export async function unblockDevice(deviceId: string): Promise<Device> {
+  return await apiClient<Device>(`/devices/${deviceId}/unblock`, {
+    method: 'POST',
+  });
+}

@@ -5,12 +5,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_db, require_permission
 from app.models.command import CommandState, DeviceCommand
 from app.models.device import Device, DeviceStatus
 from app.schemas.auth import UserProfile
 from app.schemas.command import DeviceCommandResponse
-from app.schemas.device import DeviceCommandCreate, DeviceResponse, DeviceUpdate
+from app.schemas.device import DeviceBlockRequest, DeviceCommandCreate, DeviceResponse, DeviceUpdate
 
 router = APIRouter(prefix="/devices", tags=["Dispositivos Biométricos"])
 
@@ -18,14 +18,17 @@ router = APIRouter(prefix="/devices", tags=["Dispositivos Biométricos"])
 @router.get("", response_model=List[DeviceResponse])
 async def list_devices(
     status_filter: Optional[str] = Query(None, alias="status"),
+    auth_status: Optional[str] = Query(None, alias="auth_status"),
     search: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("devices", "read")),
 ):
-    """Consulta el listado de terminales registradas con estado de conectividad."""
+    """Consulta el listado de terminales registradas con estado de conectividad y autorización."""
     stmt = select(Device).order_by(Device.created_at.desc())
     if status_filter:
         stmt = stmt.where(Device.status == status_filter)
+    if auth_status:
+        stmt = stmt.where(Device.authorization_status == auth_status)
     if search:
         search_pattern = f"%{search}%"
         stmt = stmt.where((Device.alias.ilike(search_pattern)) | (Device.sn.ilike(search_pattern)))
@@ -38,7 +41,7 @@ async def list_devices(
 async def get_device(
     device_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("devices", "read")),
 ):
     """Obtiene el detalle y estado de una terminal específica."""
     stmt = select(Device).where(Device.id == device_id)
@@ -54,7 +57,7 @@ async def update_device(
     device_id: uuid.UUID,
     payload: DeviceUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("devices", "update")),
 ):
     """Actualiza configuración administrativa del dispositivo (alias, zona horaria)."""
     stmt = select(Device).where(Device.id == device_id)
@@ -78,7 +81,7 @@ async def list_device_commands(
     device_id: uuid.UUID,
     limit: int = Query(25, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("devices", "read")),
 ):
     """Retorna el historial de comandos despachados a la terminal ordenados cronológicamente."""
     stmt = (
@@ -96,7 +99,7 @@ async def send_device_command(
     device_id: uuid.UUID,
     payload: DeviceCommandCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("devices", "update")),
 ):
     """Encola un comando para ser ejecutado por el reloj checador en su próximo sondeo."""
     stmt = select(Device).where(Device.id == device_id)
@@ -126,3 +129,70 @@ async def send_device_command(
     await db.commit()
     await db.refresh(new_cmd)
     return new_cmd
+
+
+@router.post("/{device_id}/authorize", response_model=DeviceResponse)
+async def authorize_device(
+    device_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("devices", "update")),
+):
+    """
+    Autoriza un reloj checador en cuarentena o lo saca de la lista negra.
+    Permite que la terminal conecte al ADMS y reporte marcajes.
+    """
+    stmt = select(Device).where(Device.id == device_id)
+    res = await db.execute(stmt)
+    device = res.scalar_one_or_none()
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terminal no encontrada")
+
+    device.authorization_status = "authorized"
+    device.authorized_at = datetime.now(timezone.utc)
+    device.blocked_reason = None
+    device.blocked_at = None
+
+    await db.commit()
+    await db.refresh(device)
+    return device
+
+
+@router.post("/{device_id}/block", response_model=DeviceResponse)
+async def block_device(
+    device_id: uuid.UUID,
+    payload: Optional[DeviceBlockRequest] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("devices", "update")),
+):
+    """
+    Envía el reloj checador a la LISTA NEGRA (Blacklist).
+    Corta inmediatamente toda comunicación; la terminal no podrá reconectar
+    a menos que un administrador la saque explícitamente de la lista negra.
+    """
+    stmt = select(Device).where(Device.id == device_id)
+    res = await db.execute(stmt)
+    device = res.scalar_one_or_none()
+    if not device:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Terminal no encontrada")
+
+    reason = payload.reason if payload and payload.reason else "Bloqueado por el administrador"
+    device.authorization_status = "blocked"
+    device.blocked_reason = reason
+    device.blocked_at = datetime.now(timezone.utc)
+    device.status = DeviceStatus.OFFLINE
+
+    await db.commit()
+    await db.refresh(device)
+    return device
+
+
+@router.post("/{device_id}/unblock", response_model=DeviceResponse)
+async def unblock_device(
+    device_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("devices", "update")),
+):
+    """
+    Saca un reloj de la LISTA NEGRA y lo reincorpora como terminal autorizada.
+    """
+    return await authorize_device(device_id=device_id, db=db, current_user=current_user)

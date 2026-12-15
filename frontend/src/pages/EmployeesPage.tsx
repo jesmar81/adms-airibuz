@@ -11,6 +11,7 @@ import { getUsers, deleteUser, syncUsersFromTerminal } from '@/api/users';
 import { getDevices } from '@/api/devices';
 import { getShifts } from '@/api/shifts';
 import { useWebSocket } from '@/hooks/useWebSocket';
+import { PermissionGate } from '@/components/common/PermissionGate';
 import type { BiometricUser, Device, Shift, WebSocketEvent } from '@/types';
 
 export const EmployeesPage: React.FC = () => {
@@ -150,48 +151,54 @@ export const EmployeesPage: React.FC = () => {
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => handleAssignShift()}
-            className="h-8 text-xs border-primary/30 text-foreground hover:bg-primary/10 flex items-center gap-1.5"
-            title="Asignar rol de turno u horario laboral a un trabajador"
-          >
-            <CalendarClock className="h-3.5 w-3.5 text-primary" />
-            Asignar Turno
-          </Button>
+          <PermissionGate section="schedules" action="update">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => handleAssignShift()}
+              className="h-8 text-xs border-primary/30 text-foreground hover:bg-primary/10 flex items-center gap-1.5"
+              title="Asignar rol de turno u horario laboral a un trabajador"
+            >
+              <CalendarClock className="h-3.5 w-3.5 text-primary" />
+              Asignar Turno
+            </Button>
+          </PermissionGate>
 
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleSyncFromTerminal}
-            disabled={isSyncing || devices.length === 0}
-            className="h-8 text-xs border-primary/30 text-foreground hover:bg-primary/10 flex items-center gap-1.5"
-            title="Despachar DATA QUERY USERINFO a la terminal seleccionada para descargar usuarios"
-          >
-            <DownloadCloud className={`h-3.5 w-3.5 text-primary ${isSyncing ? 'animate-bounce' : ''}`} />
-            {isSyncing ? 'Sincronizando Reloj...' : 'Descargar desde Reloj'}
-          </Button>
+          <PermissionGate section="devices" action="update">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleSyncFromTerminal}
+              disabled={isSyncing || devices.length === 0}
+              className="h-8 text-xs border-primary/30 text-foreground hover:bg-primary/10 flex items-center gap-1.5"
+              title="Despachar DATA QUERY USERINFO a la terminal seleccionada para descargar usuarios"
+            >
+              <DownloadCloud className={`h-3.5 w-3.5 text-primary ${isSyncing ? 'animate-bounce' : ''}`} />
+              {isSyncing ? 'Sincronizando Reloj...' : 'Descargar desde Reloj'}
+            </Button>
+          </PermissionGate>
 
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setIsImportOpen(true)}
-            className="h-8 text-xs border-primary/30 text-foreground hover:bg-primary/10 flex items-center gap-1.5"
-            title="Importar trabajadores masivamente desde Excel o archivo CSV"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-primary" />
-            Importar Trabajadores
-          </Button>
+          <PermissionGate section="employees" action="create">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setIsImportOpen(true)}
+              className="h-8 text-xs border-primary/30 text-foreground hover:bg-primary/10 flex items-center gap-1.5"
+              title="Importar trabajadores masivamente desde Excel o archivo CSV"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-primary" />
+              Importar Trabajadores
+            </Button>
 
-          <Button
-            size="sm"
-            onClick={handleCreateNew}
-            className="h-8 text-xs flex items-center gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
-          >
-            <UserPlus className="h-3.5 w-3.5" />
-            Nuevo Trabajador
-          </Button>
+            <Button
+              size="sm"
+              onClick={handleCreateNew}
+              className="h-8 text-xs flex items-center gap-1.5 bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm"
+            >
+              <UserPlus className="h-3.5 w-3.5" />
+              Nuevo Trabajador
+            </Button>
+          </PermissionGate>
         </div>
       </div>
 

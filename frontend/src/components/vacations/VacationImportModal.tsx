@@ -21,6 +21,7 @@ import {
   TableCell,
 } from '@/components/ui/table';
 import { downloadVacationImportTemplate, importVacationBalances } from '@/api/vacations';
+import { triggerFileDownload } from '@/api/client';
 import type { VacationInitialBalanceItem, VacationImportResponse } from '@/types';
 
 interface VacationImportModalProps {
@@ -49,16 +50,10 @@ export const VacationImportModal: React.FC<VacationImportModalProps> = ({
 
   const handleDownloadTemplate = async () => {
     setIsDownloading(true);
+    setErrorMessage(null);
     try {
       const blob = await downloadVacationImportTemplate();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'plantilla_vacaciones_restantes.csv';
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
+      triggerFileDownload(blob, 'plantilla_vacaciones_restantes.csv');
     } catch (err: any) {
       setErrorMessage(err?.message || 'Error al descargar plantilla CSV de vacaciones');
     } finally {

@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
@@ -134,6 +134,11 @@ async def create_manual_punch(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No existe colaborador con PIN {payload.pin}")
 
+    from app.services.period_lock import assert_date_unlocked, local_date
+    if not (payload.manual_reason or "").strip():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="El motivo es obligatorio.")
+    await assert_date_unlocked(db, local_date(payload.punch_time), "registrar la checada manual")
+
     operator_name = current_user.full_name or current_user.username
     log = AttendanceLog(
         id=uuid.uuid4(),
@@ -156,7 +161,7 @@ async def create_manual_punch(
     # Recalcular jornada para reflejar en pre-nómina de inmediato
     try:
         from app.workers.tasks.summary_calculator import calculate_daily_summary_async
-        await calculate_daily_summary_async(payload.punch_time.date(), employee_pin=payload.pin)
+        await calculate_daily_summary_async(local_date(payload.punch_time), employee_pin=payload.pin)
     except Exception:
         pass
 
@@ -171,7 +176,7 @@ async def create_manual_punch(
     }
 
 
-@router.put("/{punch_id}", response_model=dict)
+@router.put("/{punch_id}", response_model=dict, status_code=202)
 async def update_manual_punch(
     punch_id: uuid.UUID,
     payload: AttendanceManualUpdate,
@@ -179,47 +184,45 @@ async def update_manual_punch(
     current_user: UserProfile = Depends(get_current_user),
 ):
     """
-    Modifica una checada existente con registro de auditoría del supervisor/admin y recalcula pre-nómina.
+    Registro electrónico de jornada inmutable: una checada NO se modifica. Esta operación crea una
+    solicitud de ajuste tipo 'editar' (pendiente de aprobación por otra persona) que conserva la
+    checada original y aplica la corrección en el cálculo una vez aprobada.
     """
     from fastapi import HTTPException, status
-    stmt = select(AttendanceLog).where(AttendanceLog.id == punch_id)
-    res = await db.execute(stmt)
-    log = res.scalar_one_or_none()
+    from app.api.v1.attendance_adjustments import ensure_user_profile_exists
+    from app.models.adjustment import AttendanceAdjustment, AdjustmentStatus
+    from app.services.period_lock import assert_date_unlocked, local_date
+
+    log = (await db.execute(select(AttendanceLog).where(AttendanceLog.id == punch_id))).scalar_one_or_none()
     if not log:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Checada no encontrada")
+    if not (payload.manual_reason or "").strip():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="El motivo es obligatorio.")
 
-    old_date = log.punch_time.date()
-    operator_name = current_user.full_name or current_user.username
+    nueva_hora = payload.punch_time or log.punch_time
+    await assert_date_unlocked(db, local_date(log.punch_time), "ajustar la checada")
+    await assert_date_unlocked(db, local_date(nueva_hora), "ajustar la checada")
 
-    if payload.punch_time is not None and payload.punch_time != log.punch_time:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="AUD-005: Prohibido modificar punch_time en checadas existentes. Debe registrarse una solicitud de ajuste (attendance_adjustments).",
-        )
-    if payload.status is not None:
-        log.status = payload.status
-
-    log.is_manual = True
-    log.manual_reason = payload.manual_reason
-    log.operator = operator_name
+    solicitante_id = await ensure_user_profile_exists(db, current_user)
+    adj = AttendanceAdjustment(
+        id=uuid.uuid4(),
+        tipo_ajuste="editar",
+        attendance_log_id=log.id,
+        pin=log.pin,
+        fecha_hora_ajuste=nueva_hora,
+        sentido=payload.status if payload.status is not None else log.status,
+        motivo=payload.manual_reason.strip(),
+        status=AdjustmentStatus.PENDIENTE.value,
+        solicitado_por_user_id=solicitante_id,
+        fecha_solicitud=datetime.now(timezone.utc),
+    )
+    db.add(adj)
     await db.commit()
-    await db.refresh(log)
-
-    try:
-        from app.workers.tasks.summary_calculator import calculate_daily_summary_async
-        await calculate_daily_summary_async(old_date, employee_pin=log.pin)
-        if log.punch_time.date() != old_date:
-            await calculate_daily_summary_async(log.punch_time.date(), employee_pin=log.pin)
-    except Exception:
-        pass
-
     return {
         "success": True,
-        "message": "Checada actualizada y pre-nómina recalculada",
-        "id": str(log.id),
-        "punch_time": log.punch_time.isoformat(),
-        "status": log.status,
-        "operator": operator_name,
+        "message": "La checada original se conserva. Se creó una solicitud de ajuste pendiente de aprobación.",
+        "adjustment_id": str(adj.id),
+        "status": adj.status,
     }
 
 

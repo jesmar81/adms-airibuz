@@ -7,8 +7,8 @@ import { useAuth } from '@/hooks/useAuth';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
-  const [username, setUsername] = useState('admin@airibuz.corp');
-  const [password, setPassword] = useState('AdminSecure2026!');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -18,20 +18,26 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const success = await login(username, password);
-      if (!success) {
-        setError('Credenciales inválidas o servidor no disponible.');
+      const res = await login(username, password);
+      if (!res.success) {
+        setError(res.error || 'Credenciales inválidas o servidor no disponible.');
       }
     } catch (err: any) {
-      setError(err.message || 'Error al iniciar sesión.');
+      setError(err?.message || 'Error al iniciar sesión.');
     } finally {
       setIsLoading(false);
     }
   };
 
   const handleDemoLogin = async () => {
+    setUsername('admin@empresa.com');
+    setPassword('PasswordSeguro123!');
     setIsLoading(true);
-    await login('admin@airibuz.corp', 'AdminSecure2026!');
+    setError('');
+    const res = await login('admin@empresa.com', 'PasswordSeguro123!');
+    if (!res.success) {
+      setError(res.error || 'Error al iniciar sesión con usuario administrador.');
+    }
     setIsLoading(false);
   };
 

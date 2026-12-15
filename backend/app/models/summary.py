@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Optional
 from sqlalchemy import String, Integer, Date, DateTime, Numeric, Enum, Text, ForeignKey, UniqueConstraint, Boolean
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
@@ -64,6 +64,15 @@ class AttendanceSummary(Base):
     tipo_incidencia: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
     numero_incapacidad_imss: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     con_goce_sueldo: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+
+    # Valores exactos en minutos enteros para pre-nómina (evitan redondeos de horas decimales)
+    minutos_retardo_descontados: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    minutos_salida_anticipada: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    minutos_extra_autorizados: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    minutos_extra_dobles: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    minutos_extra_triples: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    minutos_programados: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    alertas_legales: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
 
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     calculated_at: Mapped[datetime] = mapped_column(

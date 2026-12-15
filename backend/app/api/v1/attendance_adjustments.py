@@ -64,7 +64,13 @@ async def create_adjustment_request(
                 detail=f"No se encontró el registro biometrico con id {payload.attendance_log_id}",
             )
 
-    # 3. Crear solicitud
+    # 3. Candado de periodo: no se ajustan fechas de periodos cerrados
+    from app.services.period_lock import assert_date_unlocked, local_date
+    await assert_date_unlocked(db, local_date(payload.fecha_hora_ajuste), "solicitar el ajuste")
+    if payload.tipo_ajuste in ("editar", "desactivar"):
+        await assert_date_unlocked(db, local_date(log.punch_time), "solicitar el ajuste")
+
+    # 4. Crear solicitud
     adjustment = AttendanceAdjustment(
         id=uuid.uuid4(),
         tipo_ajuste=payload.tipo_ajuste,
@@ -142,6 +148,15 @@ async def approve_adjustment(
             detail="Un usuario no puede aprobar su propia solicitud de ajuste (principio de segregación de funciones)",
         )
 
+    from app.services.period_lock import assert_date_unlocked, local_date
+    fechas_afectadas = {local_date(adjustment.fecha_hora_ajuste)}
+    if adjustment.attendance_log_id is not None:
+        original = await db.get(AttendanceLog, adjustment.attendance_log_id)
+        if original is not None:
+            fechas_afectadas.add(local_date(original.punch_time))
+    for f in fechas_afectadas:
+        await assert_date_unlocked(db, f, "aprobar el ajuste")
+
     aprobador_id = await ensure_user_profile_exists(db, current_user)
 
     # Si es tipo 'agregar', crear checada manual formal
@@ -165,10 +180,11 @@ async def approve_adjustment(
     await db.commit()
     await db.refresh(adjustment)
 
-    # Recalcular resumen del día
+    # Recalcular los días afectados (fecha nueva y, si es edición/desactivación, la fecha original)
     try:
         from app.workers.tasks.summary_calculator import calculate_daily_summary_async
-        await calculate_daily_summary_async(adjustment.fecha_hora_ajuste.date(), employee_pin=adjustment.pin)
+        for f in sorted(fechas_afectadas):
+            await calculate_daily_summary_async(f, employee_pin=adjustment.pin)
     except Exception:
         pass
 

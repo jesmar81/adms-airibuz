@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, Users, Utensils, LogOut, Edit3, Coffee } from 'lucide-react';
+import { Clock, Users, Utensils, LogOut, Edit3, Coffee, CalendarDays } from 'lucide-react';
 import {
   Table,
   TableHeader,
@@ -15,6 +15,7 @@ import type { Shift } from '@/types';
 interface ShiftTableProps {
   shifts: Shift[];
   onEdit?: (shift: Shift) => void;
+  onEditDays?: (shift: Shift) => void;
 }
 
 const DAY_LABELS: Record<number, string> = {
@@ -27,7 +28,7 @@ const DAY_LABELS: Record<number, string> = {
   7: 'Dom',
 };
 
-export const ShiftTable: React.FC<ShiftTableProps> = ({ shifts, onEdit }) => {
+export const ShiftTable: React.FC<ShiftTableProps> = ({ shifts, onEdit, onEditDays }) => {
   return (
     <div className="rounded-xl border border-border/80 bg-card overflow-hidden shadow-sm">
       <Table>
@@ -148,6 +149,19 @@ export const ShiftTable: React.FC<ShiftTableProps> = ({ shifts, onEdit }) => {
               </TableCell>
 
               <TableCell className="text-right">
+                <div className="flex justify-end gap-1">
+                {onEditDays && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => onEditDays(shift)}
+                    className="h-7 px-2 text-xs flex items-center gap-1 hover:bg-muted"
+                    title="Horario por día y cumplimiento de jornada máxima"
+                  >
+                    <CalendarDays className="h-3.5 w-3.5" />
+                    Por día
+                  </Button>
+                )}
                 {onEdit && (
                   <Button
                     variant="ghost"
@@ -159,6 +173,7 @@ export const ShiftTable: React.FC<ShiftTableProps> = ({ shifts, onEdit }) => {
                     Editar
                   </Button>
                 )}
+                </div>
               </TableCell>
             </TableRow>
           ))}

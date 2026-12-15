@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,7 +47,7 @@ def _extract_client_ip(request: Request) -> Optional[str]:
 async def _get_or_create_device(
     db: AsyncSession, sn: str, client_ip: Optional[str] = None
 ) -> Device:
-    """Busca o registra automáticamente un dispositivo ZKTeco en base a su número de serie (SN) y actualiza su IP."""
+    """Busca o registra un dispositivo ZKTeco. Nuevos dispositivos entran a cuarentena y dispositivos en lista negra son rechazados."""
     stmt = select(Device).where(Device.sn == sn)
     res = await db.execute(stmt)
     device = res.scalar_one_or_none()
@@ -57,24 +57,46 @@ async def _get_or_create_device(
         device = Device(
             id=uuid.uuid4(),
             sn=sn,
-            alias=f"Terminal {sn}",
+            alias=f"Reloj Nuevo ({sn})",
             ip_address=client_ip,
             timezone=settings.ADMS_DEFAULT_TIMEZONE,
-            status=DeviceStatus.ONLINE,
+            status=DeviceStatus.OFFLINE,
+            authorization_status="pending",
             last_seen=now_utc,
         )
         db.add(device)
         await db.commit()
         await db.refresh(device)
+        logger.warning(
+            f"[SEGURIDAD ADMS] Nuevo reloj checador detectado en CUARENTENA: SN={sn}, IP={client_ip}. "
+            f"Requiere aprobación explícita de un administrador para operar."
+        )
     else:
         device.last_seen = now_utc
-        device.status = DeviceStatus.ONLINE
         # Actualizar la IP si cambió y no es una IP interna del bridge docker (172.x o 127.x)
         if client_ip and client_ip != "127.0.0.1" and not client_ip.startswith("172."):
             if device.ip_address != client_ip:
                 device.ip_address = client_ip
         elif client_ip and not device.ip_address:
             device.ip_address = client_ip
+
+        # Si está en LISTA NEGRA: denegar inmediatamente
+        if device.authorization_status == "blocked":
+            device.status = DeviceStatus.OFFLINE
+            await db.commit()
+            logger.warning(
+                f"[SEGURIDAD ADMS] Petición RECHAZADA. Terminal en LISTA NEGRA: SN={sn}, IP={client_ip}, Razón={device.blocked_reason}"
+            )
+            raise HTTPException(
+                status_code=403,
+                detail=f"DISPOSITIVO EN LISTA NEGRA: El reloj con SN={sn} ha sido bloqueado por el administrador. Acceso denegado.",
+            )
+
+        if device.authorization_status == "authorized":
+            device.status = DeviceStatus.ONLINE
+        else:
+            device.status = DeviceStatus.OFFLINE
+
         await db.commit()
 
     return device
@@ -91,10 +113,19 @@ async def handle_cdata_get(
 ):
     """
     Endpoint 1: Handshake Inicial ADMS (GET /iclock/cdata?SN=...&options=all).
-    Registra el reloj como 'online' y responde con las directivas de configuración forzando TimeZone=-06:00.
+    Registra el reloj como 'online' si está autorizado y responde con las directivas de configuración forzando TimeZone=-06:00.
     """
     client_ip = _extract_client_ip(request)
     device = await _get_or_create_device(db, sn, client_ip=client_ip)
+
+    if device.authorization_status != "authorized":
+        logger.warning(f"[SEGURIDAD ADMS] Handshake DENEGADO a terminal en cuarentena: SN={sn}")
+        return Response(
+            content="ERROR: DISPOSITIVO EN CUARENTENA. Requiere aprobación previa de un administrador en el sistema ADMS.\n",
+            status_code=403,
+            media_type="text/plain",
+        )
+
     if pushver and device.pushver != pushver:
         device.pushver = pushver
         await db.commit()
@@ -117,6 +148,15 @@ async def handle_cdata_post(
     """
     client_ip = _extract_client_ip(request)
     device = await _get_or_create_device(db, sn, client_ip=client_ip)
+
+    if device.authorization_status != "authorized":
+        logger.warning(f"[SEGURIDAD ADMS] Subida de datos DENEGADA para terminal no autorizada: SN={sn}, table={table}")
+        return Response(
+            content="ERROR: DISPOSITIVO NO AUTORIZADO. En cuarentena o lista negra.\n",
+            status_code=403,
+            media_type="text/plain",
+        )
+
     raw_body_bytes = await request.body()
     try:
         body_text = raw_body_bytes.decode("utf-8")
@@ -340,6 +380,13 @@ async def handle_getrequest(
     client_ip = _extract_client_ip(request)
     device = await _get_or_create_device(db, sn, client_ip=client_ip)
 
+    if device.authorization_status != "authorized":
+        return Response(
+            content="ERROR: DISPOSITIVO NO AUTORIZADO\n",
+            status_code=403,
+            media_type="text/plain",
+        )
+
     # Actualizar telemetría de hardware si viene el parámetro INFO
     if info:
         info_record = parse_info_string(info)
@@ -389,6 +436,14 @@ async def handle_devicecmd_post(
     """
     client_ip = _extract_client_ip(request)
     device = await _get_or_create_device(db, sn, client_ip=client_ip)
+
+    if device.authorization_status != "authorized":
+        return Response(
+            content="ERROR: DISPOSITIVO NO AUTORIZADO\n",
+            status_code=403,
+            media_type="text/plain",
+        )
+
     raw_body_bytes = await request.body()
     try:
         body_text = raw_body_bytes.decode("utf-8")

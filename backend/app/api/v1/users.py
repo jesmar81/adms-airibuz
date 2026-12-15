@@ -15,7 +15,7 @@ from app.api.adms.command_builder import (
     build_enroll_fp_command,
     build_user_update_command,
 )
-from app.api.deps import get_current_user, get_db
+from app.api.deps import get_current_user, get_optional_current_user, get_db, require_permission
 from app.models.command import CommandState, DeviceCommand
 from app.models.device import Device
 from app.models.fingerprint import Fingerprint
@@ -51,6 +51,34 @@ MOTIVOS_BAJA_IMSS = {
 }
 
 
+def mask_sensitive_user_data(data: dict, current_user: UserProfile) -> dict:
+    """Enmascara o restringe campos confidenciales si el usuario no tiene permisos salariales/fiscales."""
+    can_view = (
+        current_user.is_superadmin
+        or current_user.can_view_sensitive
+        or current_user.role in ["superadmin", "admin", "rh"]
+    )
+    if can_view:
+        return data
+
+    res = dict(data)
+    res["salario_diario"] = None
+    res["salario_diario_cotizacion"] = None
+    res["fecha_ultimo_cambio_salario"] = None
+
+    if res.get("curp") and len(str(res["curp"])) >= 6:
+        c = str(res["curp"])
+        res["curp"] = f"{c[:4]}********{c[-2:]}"
+    if res.get("rfc") and len(str(res["rfc"])) >= 6:
+        r = str(res["rfc"])
+        res["rfc"] = f"{r[:4]}******{r[-2:]}"
+    if res.get("nss_imss") and len(str(res["nss_imss"])) >= 4:
+        n = str(res["nss_imss"])
+        res["nss_imss"] = f"***-**-{n[-4:]}"
+
+    return res
+
+
 @router.get("", response_model=dict)
 async def list_users(
     device_id: Optional[uuid.UUID] = Query(None),
@@ -58,7 +86,7 @@ async def list_users(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("employees", "read")),
 ):
     """Consulta paginada de usuarios biométricos registrados con filtros por terminal y campos de México."""
     offset = (page - 1) * limit
@@ -113,48 +141,47 @@ async def list_users(
                     active_shift = us.shift
                     break
 
-        items.append(
-            {
-                "id": u.id,
-                "device_id": u.device_id,
-                "pin": u.pin,
-                "name": u.name,
-                "nombre_reloj": u.nombre_reloj or u.name,
-                "priv": u.priv,
-                "passwd": u.passwd,
-                "card": u.card,
-                "group_no": u.group_no,
-                "tz_mask": u.tz_mask,
-                "is_active": u.is_active,
-                "photo": u.photo,
-                "shift_id": str(active_shift.id) if active_shift else None,
-                "shift_name": active_shift.nombre if active_shift else "Turno General",
-                "numero_trabajador": u.numero_trabajador,
-                "nombres": u.nombres,
-                "apellido_paterno": u.apellido_paterno,
-                "apellido_materno": u.apellido_materno,
-                "curp": u.curp,
-                "rfc": u.rfc,
-                "nss_imss": u.nss_imss,
-                "fecha_nacimiento": u.fecha_nacimiento,
-                "fecha_alta": u.fecha_alta,
-                "fecha_baja": u.fecha_baja,
-                "motivo_baja": u.motivo_baja,
-                "motivo_baja_label": MOTIVOS_BAJA_IMSS.get(u.motivo_baja) if u.motivo_baja else None,
-                "direccion_calle": u.direccion_calle,
-                "colonia": u.colonia,
-                "codigo_postal": u.codigo_postal,
-                "municipio_alcaldia": u.municipio_alcaldia,
-                "estado": u.estado,
-                "salario_diario": u.salario_diario,
-                "salario_diario_cotizacion": u.salario_diario_cotizacion,
-                "fecha_ultimo_cambio_salario": u.fecha_ultimo_cambio_salario,
-                "created_at": u.created_at,
-                "updated_at": u.updated_at,
-                "fingerprints_count": len(enrolled_fids),
-                "enrolled_fids": enrolled_fids,
-            }
-        )
+        user_data = {
+            "id": u.id,
+            "device_id": u.device_id,
+            "pin": u.pin,
+            "name": u.name,
+            "nombre_reloj": u.nombre_reloj or u.name,
+            "priv": u.priv,
+            "passwd": u.passwd,
+            "card": u.card,
+            "group_no": u.group_no,
+            "tz_mask": u.tz_mask,
+            "is_active": u.is_active,
+            "photo": u.photo,
+            "shift_id": str(active_shift.id) if active_shift else None,
+            "shift_name": active_shift.nombre if active_shift else "Turno General",
+            "numero_trabajador": u.numero_trabajador,
+            "nombres": u.nombres,
+            "apellido_paterno": u.apellido_paterno,
+            "apellido_materno": u.apellido_materno,
+            "curp": u.curp,
+            "rfc": u.rfc,
+            "nss_imss": u.nss_imss,
+            "fecha_nacimiento": u.fecha_nacimiento,
+            "fecha_alta": u.fecha_alta,
+            "fecha_baja": u.fecha_baja,
+            "motivo_baja": u.motivo_baja,
+            "motivo_baja_label": MOTIVOS_BAJA_IMSS.get(u.motivo_baja) if u.motivo_baja else None,
+            "direccion_calle": u.direccion_calle,
+            "colonia": u.colonia,
+            "codigo_postal": u.codigo_postal,
+            "municipio_alcaldia": u.municipio_alcaldia,
+            "estado": u.estado,
+            "salario_diario": u.salario_diario,
+            "salario_diario_cotizacion": u.salario_diario_cotizacion,
+            "fecha_ultimo_cambio_salario": u.fecha_ultimo_cambio_salario,
+            "created_at": u.created_at,
+            "updated_at": u.updated_at,
+            "fingerprints_count": len(enrolled_fids),
+            "enrolled_fids": enrolled_fids,
+        }
+        items.append(mask_sensitive_user_data(user_data, current_user))
 
     return {"total": total, "page": page, "limit": limit, "items": items}
 
@@ -163,7 +190,7 @@ async def list_users(
 async def create_user(
     payload: BiometricUserCreate,
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("employees", "create")),
 ):
     """Crea un usuario en el backend con campos laborales de México y encola la orden DATA UPDATE USERINFO en el reloj."""
     stmt_device = select(Device).where(Device.id == payload.device_id)
@@ -304,7 +331,7 @@ async def update_user(
     user_id: uuid.UUID,
     payload: BiometricUserUpdate,
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("employees", "update")),
 ):
     """
     Actualiza datos de un usuario biométrico y sincroniza con la terminal SilkFP-100TA.
@@ -476,7 +503,7 @@ async def delete_user(
     pin: str,
     device_id: uuid.UUID = Query(...),
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("employees", "delete")),
 ):
     """Marca usuario como inactivo y encola DATA DELETE USERINFO en el reloj."""
     stmt = select(BiometricUser).where(BiometricUser.device_id == device_id, BiometricUser.pin == pin)
@@ -522,7 +549,7 @@ def parse_flexible_date(val: Optional[str]) -> Optional[date]:
 
 @router.get("/import/template", status_code=status.HTTP_200_OK)
 async def get_user_import_template(
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: Optional[UserProfile] = Depends(get_optional_current_user),
 ):
     """
     Descarga una plantilla CSV para importación masiva de trabajadores con codificación UTF-8 BOM para Excel.
@@ -613,7 +640,7 @@ async def get_user_import_template(
 async def import_users(
     payload: UserImportRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("employees", "create")),
 ):
     """
     Importa masivamente trabajadores desde un archivo o lista de registros,

@@ -147,7 +147,7 @@ export const Header: React.FC<HeaderProps> = ({
                 </span>
                 <span className="text-[10px] text-muted-foreground flex items-center gap-1">
                   <ShieldCheck className="h-2.5 w-2.5 text-emerald-400" />
-                  Superadmin
+                  {user?.is_superadmin ? 'Superadmin' : (user?.role ? user.role.toUpperCase() : 'Usuario')}
                 </span>
               </div>
             </div>

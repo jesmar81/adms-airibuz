@@ -26,6 +26,10 @@ class DeviceCommandCreate(BaseModel):
     custom_params: Optional[str] = None
 
 
+class DeviceBlockRequest(BaseModel):
+    reason: Optional[str] = "Rechazado por el administrador"
+
+
 class DeviceResponse(DeviceBase):
     id: uuid.UUID
     sn: str
@@ -39,6 +43,10 @@ class DeviceResponse(DeviceBase):
     txn_count: int
     last_seen: Optional[datetime] = None
     status: DeviceStatus
+    authorization_status: str = "authorized"
+    blocked_reason: Optional[str] = None
+    authorized_at: Optional[datetime] = None
+    blocked_at: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 

@@ -10,6 +10,8 @@ import { DevicesPage } from '@/pages/DevicesPage';
 import { EmployeesPage } from '@/pages/EmployeesPage';
 import { SchedulesPage } from '@/pages/SchedulesPage';
 import { ReportsPage } from '@/pages/ReportsPage';
+import { SecurityPage } from '@/pages/SecurityPage';
+import { CompliancePage } from '@/pages/CompliancePage';
 import { useLiveAttendance } from '@/hooks/useLiveAttendance';
 import { getDevices } from '@/api/devices';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
@@ -79,6 +81,10 @@ const AppContent: React.FC = () => {
         return <SchedulesPage />;
       case 'reports':
         return <ReportsPage />;
+      case 'compliance':
+        return <CompliancePage />;
+      case 'security':
+        return <SecurityPage />;
       default:
         return (
           <DashboardPage

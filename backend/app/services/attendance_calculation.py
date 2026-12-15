@@ -11,6 +11,7 @@ from app.models.incident import EmployeeIncident
 from app.models.holiday import Holiday
 from app.models.break_override import BreakScheduleOverride
 from app.models.time_replacement import TimeReplacementPermit
+from app.core import labor_law
 import logging
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,10 @@ class CalculationResult:
     numero_incapacidad_imss: Optional[str]
     con_goce_sueldo: Optional[bool]
     salida_automatica_aplicada: bool
+    # Minutos exactos para pre-nómina
+    minutos_retardo_descontados: int = 0
+    minutos_salida_anticipada: int = 0
+    minutos_programados: int = 0
 
 
 class AttendanceCalculationEngine:
@@ -187,18 +192,21 @@ class AttendanceCalculationEngine:
 
         # Minutos de descanso / picnic (informativo y descontable si el turno lo estipula)
         horas_picnic = Decimal("0.00")
+        picnic_min = 0
         override_picnic = next((o for o in overrides if o.tipo == "picnic"), None)
         if override_picnic:
             p_str = f"Picnic autorizado {override_picnic.hora_inicio_autorizada.strftime('%H:%M')}-{override_picnic.hora_fin_autorizada.strftime('%H:%M')} por {override_picnic.autorizado_por}"
             notes = f"{notes} | {p_str}" if notes else p_str
             if shift and shift.picnic_descontable:
                 minutos_p = override_picnic.minutos_autorizados or (shift.minutos_picnic or 10)
-                horas_picnic = Decimal(str(round(minutos_p / 60.0, 2)))
+                picnic_min = int(minutos_p)
         elif shift and shift.picnic_descontable and shift.minutos_picnic:
-            horas_picnic = Decimal(str(round(shift.minutos_picnic / 60.0, 2)))
+            picnic_min = int(shift.minutos_picnic)
+        horas_picnic = labor_law.minutes_to_hours(picnic_min)
 
         # Procesamiento dinámico de pausas adicionales configuradas en el turno
         horas_pausas_adicionales = Decimal("0.00")
+        pausas_min = 0
         if shift and getattr(shift, "pausas_adicionales", None):
             pausas = shift.pausas_adicionales or []
             for p in pausas:
@@ -226,11 +234,13 @@ class AttendanceCalculationEngine:
                     notes = f"{notes} | {p_override_str}" if notes else p_override_str
                     if p_descontable:
                         minutos_aplicados = override_pausa.minutos_autorizados or p_minutos
-                        horas_pausas_adicionales += Decimal(str(round(minutos_aplicados / 60.0, 2)))
+                        pausas_min += int(minutos_aplicados)
                 elif p_descontable and p_minutos:
-                    horas_pausas_adicionales += Decimal(str(round(p_minutos / 60.0, 2)))
+                    pausas_min += int(p_minutos)
+        horas_pausas_adicionales = labor_law.minutes_to_hours(pausas_min)
 
-        total_deduccion_segundos = comida_sec + int((horas_picnic + horas_pausas_adicionales) * 3600)
+        # Deducciones exactas en segundos enteros (sin pasar por horas decimales)
+        total_deduccion_segundos = comida_sec + (picnic_min + pausas_min) * 60
 
         # CASO 1: Incidencia oficial autorizada (Incapacidad, Vacaciones, Permisos, Faltas justificadas)
         if incident:
@@ -521,12 +531,11 @@ class AttendanceCalculationEngine:
                 minutos_no_laborados = duracion_turno_min
                 notes = "Jornada incompleta: omisión de checada de salida (pendiente de revisión)"
 
-                # Registrar retardo informativo de la entrada si aplica
-                tolerancia_dt = shift_entrada_dt + timedelta(minutes=shift.tolerancia_minutos)
+                # Registrar retardo informativo de la entrada si aplica (regla de minuto de reloj)
                 entrada_dt = entrada_punch.punch_time.astimezone(mx_tz)
-                if entrada_dt > tolerancia_dt:
-                    retardo_sec = max(0, int((entrada_dt - shift_entrada_dt).total_seconds()))
-                    retardo_mins = retardo_sec // 60
+                _, desc_min = labor_law.late_minutes(shift_entrada_dt, entrada_dt, shift.tolerancia_minutos)
+                retardo_mins = desc_min
+                retardo_sec = desc_min * 60
 
                 return CalculationResult(
                     status=status,
@@ -558,16 +567,16 @@ class AttendanceCalculationEngine:
         # Entrada y Salida presentes (o salida automática aplicada)
         con_goce_sueldo = True
 
-        # 1. Evaluar Retardo en Entrada
-        tolerancia_dt = shift_entrada_dt + timedelta(minutes=shift.tolerancia_minutos)
-        if entrada_dt <= tolerancia_dt:
+        # 1. Evaluar Retardo en Entrada (regla de la empresa, a nivel de minuto de reloj):
+        #    dentro de tolerancia -> sin descuento; fuera de tolerancia -> se descuenta TODO el retraso.
+        _, minutos_retardo_desc = labor_law.late_minutes(shift_entrada_dt, entrada_dt, shift.tolerancia_minutos)
+        if minutos_retardo_desc == 0:
             retardo_sec = 0
             retardo_mins = 0
             status = SummaryStatus.NORMAL
         else:
-            # Tolerancia excedida: se descuentan TODOS los minutos desde la hora programada
-            retardo_sec = max(0, int((entrada_dt - shift_entrada_dt).total_seconds()))
-            retardo_mins = retardo_sec // 60
+            retardo_mins = minutos_retardo_desc
+            retardo_sec = minutos_retardo_desc * 60
             if retardo_mins > shift.retardo_mayor_minutos:
                 status = SummaryStatus.INCIDENCIA
                 notes = f"Retardo mayor ({retardo_mins} mins)"
@@ -575,9 +584,10 @@ class AttendanceCalculationEngine:
                 status = SummaryStatus.RETARDO
                 notes = f"Retardo menor ({retardo_mins} mins)"
 
-        # 2. Evaluar Salida Anticipada
-        if salida_dt < shift_salida_dt:
-            salida_anticipada_sec = max(0, int((shift_salida_dt - salida_dt).total_seconds()))
+        # 2. Evaluar Salida Anticipada (minuto de reloj)
+        minutos_salida_ant = labor_law.early_leave_minutes(shift_salida_dt, salida_dt)
+        if minutos_salida_ant > 0:
+            salida_anticipada_sec = minutos_salida_ant * 60
             if status == SummaryStatus.NORMAL:
                 notes = f"Salida anticipada ({salida_anticipada_sec // 60} mins)"
             else:
@@ -589,10 +599,7 @@ class AttendanceCalculationEngine:
         minutos_repuestos_autorizados = sum(
             p.minutos_autorizados for p in replacement_permits if getattr(p, "status", None) == "aprobado"
         )
-        segundos_repuestos = minutos_repuestos_autorizados * 60
-
-        total_no_laborado_sec = max(0, (retardo_sec + salida_anticipada_sec) - segundos_repuestos)
-        minutos_no_laborados = total_no_laborado_sec // 60
+        minutos_no_laborados = max(0, (retardo_mins + minutos_salida_ant) - int(minutos_repuestos_autorizados))
 
         # 4. Cálculo de Horas Trabajadas Efectivas (Decimal)
         gross_duration_sec = max(0, int((salida_dt - entrada_dt).total_seconds()))
@@ -645,4 +652,7 @@ class AttendanceCalculationEngine:
             numero_incapacidad_imss=numero_incapacidad_imss,
             con_goce_sueldo=con_goce_sueldo,
             salida_automatica_aplicada=salida_automatica_aplicada,
+            minutos_retardo_descontados=retardo_mins,
+            minutos_salida_anticipada=minutos_salida_ant,
+            minutos_programados=max(0, duracion_turno_min - total_deduccion_segundos // 60),
         )

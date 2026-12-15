@@ -30,7 +30,8 @@ def admin_user():
     )
 
 
-def test_create_adjustment_request_as_supervisor(client: TestClient, supervisor_user):
+@patch("app.services.period_lock.locked_period_for", new_callable=AsyncMock, return_value=None)
+def test_create_adjustment_request_as_supervisor(_mock_lock, client: TestClient, supervisor_user):
     from app.main import app
 
     mock_db = AsyncMock()
@@ -91,8 +92,9 @@ def test_approve_adjustment_prevents_self_approval(client: TestClient, admin_use
         app.dependency_overrides.clear()
 
 
+@patch("app.services.period_lock.locked_period_for", new_callable=AsyncMock, return_value=None)
 @patch("app.workers.tasks.summary_calculator.calculate_daily_summary_async", new_callable=AsyncMock)
-def test_approve_adjustment_by_different_admin(mock_calc, client: TestClient, admin_user, supervisor_user):
+def test_approve_adjustment_by_different_admin(mock_calc, _mock_lock, client: TestClient, admin_user, supervisor_user):
     from app.main import app
 
     mock_adjustment = AttendanceAdjustment(

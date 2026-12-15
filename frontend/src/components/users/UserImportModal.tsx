@@ -24,6 +24,7 @@ import {
   TableCell,
 } from '@/components/ui/table';
 import { downloadUserImportTemplate, importUsers } from '@/api/users';
+import { triggerFileDownload } from '@/api/client';
 import type { Device, UserImportRow, UserImportResponse } from '@/types';
 
 interface UserImportModalProps {
@@ -55,16 +56,10 @@ export const UserImportModal: React.FC<UserImportModalProps> = ({
 
   const handleDownloadTemplate = async () => {
     setIsDownloading(true);
+    setErrorMessage(null);
     try {
       const blob = await downloadUserImportTemplate();
-      const url = window.URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'plantilla_trabajadores.csv';
-      document.body.appendChild(a);
-      a.click();
-      window.URL.revokeObjectURL(url);
-      document.body.removeChild(a);
+      triggerFileDownload(blob, 'plantilla_trabajadores.csv');
     } catch (err: any) {
       setErrorMessage(err?.message || 'Error al descargar plantilla CSV');
     } finally {

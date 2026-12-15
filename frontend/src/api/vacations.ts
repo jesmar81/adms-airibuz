@@ -1,4 +1,4 @@
-import { apiClient } from './client';
+import { apiClient, apiDownloadBlob } from './client';
 import type {
   CompanyVacationsSummary,
   EmployeeVacationSummaryItem,
@@ -48,12 +48,7 @@ export async function createVacationRequest(payload: VacationRequestCreate): Pro
 }
 
 export async function downloadVacationImportTemplate(): Promise<Blob> {
-  const token = localStorage.getItem('token');
-  const res = await fetch('/api/v1/vacations/import/template', {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!res.ok) throw new Error('Error al descargar plantilla de saldos de vacaciones');
-  return await res.blob();
+  return await apiDownloadBlob('/vacations/import/template');
 }
 
 export async function importVacationBalances(

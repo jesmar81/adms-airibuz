@@ -73,6 +73,10 @@ def test_user_import_endpoint_creates_and_upserts(supervisor_user):
         async def execute(self, stmt):
             stmt_str = str(stmt)
             mock_res = MagicMock()
+            if "FROM payroll_periods" in stmt_str or "FROM app_settings" in stmt_str or "FROM shift_day_schedules" in stmt_str or "FROM attendance_adjustments" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = None
+                mock_res.scalars.return_value.all.return_value = []
+                return mock_res
             if "FROM devices" in stmt_str:
                 mock_res.scalars.return_value.first.return_value = mock_dev
             elif "FROM shifts" in stmt_str:
@@ -153,6 +157,10 @@ def test_vacation_import_endpoint_assigns_balance(supervisor_user):
         async def execute(self, stmt):
             stmt_str = str(stmt)
             mock_res = MagicMock()
+            if "FROM payroll_periods" in stmt_str or "FROM app_settings" in stmt_str or "FROM shift_day_schedules" in stmt_str or "FROM attendance_adjustments" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = None
+                mock_res.scalars.return_value.all.return_value = []
+                return mock_res
             if "FROM biometric_users" in stmt_str:
                 mock_res.scalars.return_value.all.return_value = [mock_user]
             elif "FROM vacation_initial_balances" in stmt_str:

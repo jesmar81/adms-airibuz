@@ -16,6 +16,10 @@ from app.models.adjustment import AttendanceAdjustment, AdjustmentType, Adjustme
 from app.models.shift_break_config import ShiftBreakConfig
 from app.models.time_replacement import TimeReplacementPermit
 from app.models.vacation import VacationInitialBalance
+from app.models.api_key import APIKeyModel
+from app.models.shift_day_schedule import ShiftDaySchedule
+from app.models.app_setting import AppSetting
+from app.models.prenomina import PayrollPeriodSnapshot, PayrollConcept, WebhookEndpoint, WebhookDelivery, PayrollAcknowledgment
 
 __all__ = [
     "Base",
@@ -45,4 +49,12 @@ __all__ = [
     "ShiftBreakConfig",
     "TimeReplacementPermit",
     "VacationInitialBalance",
+    "APIKeyModel",
+    "ShiftDaySchedule",
+    "AppSetting",
+    "PayrollPeriodSnapshot",
+    "PayrollConcept",
+    "WebhookEndpoint",
+    "WebhookDelivery",
+    "PayrollAcknowledgment",
 ]
