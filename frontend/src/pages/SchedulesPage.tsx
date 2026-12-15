@@ -182,7 +182,10 @@ export const SchedulesPage: React.FC = () => {
           setIsFormOpen(false);
           setShiftToEdit(null);
         }}
-        onSuccess={loadData}
+        onSuccess={(saved, created) => {
+          loadData();
+          if (created) setDaysShift(saved);
+        }}
         shiftToEdit={shiftToEdit}
       />
 

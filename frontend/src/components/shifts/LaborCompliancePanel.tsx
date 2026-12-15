@@ -1,6 +1,7 @@
+import { hm } from '@/lib/utils';
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Scale } from 'lucide-react';
-import { getAssignmentsCompliance, getLaborLimits, hm, type AssignmentCompliance } from '@/api/labor';
+import { getAssignmentsCompliance, getLaborLimits, type AssignmentCompliance } from '@/api/labor';
 
 /** Topes legales vigentes y trabajadores cuyo horario dejará de cumplir en algún 1 de enero. */
 export const LaborCompliancePanel: React.FC<{ refreshKey?: unknown }> = ({ refreshKey }) => {

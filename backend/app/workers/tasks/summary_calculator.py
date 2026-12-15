@@ -3,7 +3,6 @@ import logging
 import uuid
 import zoneinfo
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import and_, or_, select
@@ -16,14 +15,14 @@ from app.models.holiday import Holiday
 from app.models.incident import EmployeeIncident
 from app.models.overtime import OvertimeAuthorization
 from app.models.shift import Shift, UserShift
-from app.models.summary import AttendanceSummary, SummaryStatus
+from app.models.summary import AttendanceSummary
 from app.models.user import BiometricUser
 from app.models.time_replacement import TimeReplacementPermit
 from app.models.payroll_period import PayrollPeriod
 from app.models.adjustment import AttendanceAdjustment
-from app.services.attendance_calculation import AttendanceCalculationEngine, sanitize_consecutive_punches
+from app.services.attendance_calculation import AttendanceCalculationEngine
 from app.models.shift_day_schedule import ShiftDaySchedule
-from app.services.schedule_resolver import resolve_shift_for_day, scheduled_effective_minutes
+from app.services.schedule_resolver import resolve_shift_for_day
 from app.services.period_lock import locked_period_for
 from app.services.app_settings import get_week_start
 from app.core import labor_law
@@ -37,10 +36,10 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
     """
     Calcula de forma determinista y consolida la asistencia del día aplicando:
     1. Catálogo de días festivos oficiales y días no laborables de la empresa.
-    2. Tolerancias de turno, horario de comida y deducción de descansos configurados.
+    2. Horario por día del turno (tolerancia, comida y descanso descontables).
     3. Salida automática según turno cuando el trabajador omite checar la salida.
-    4. Detección automática de tiempo extraordinario posterior a la salida para evaluación de RRHH.
-    5. Incorporación de horas extras autorizadas (dobles y triples).
+    4. Detección de tiempo extra posterior a la salida (queda pendiente de autorizar).
+    5. Clasificación semanal de horas extra autorizadas (dobles/triples). Todo en minutos.
     """
     async with AsyncWorkerSessionLocal() as db:
         mx_tz = zoneinfo.ZoneInfo("America/Mexico_City")
@@ -185,133 +184,64 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
                 replacement_permits=permits,
             )
 
-            horas_extra = calc_res.horas_extra
-            horas_extra_dobles = calc_res.horas_extra_dobles
-            horas_extra_triples = calc_res.horas_extra_triples
             notes = calc_res.notes
 
-            # Detección de posible tiempo extra: checada manual posterior a fin de turno + tolerancia
-            if shift and calc_res.salida:
+            # Detección de posible tiempo extra: salida posterior al fin de turno + tolerancia (mín. 15 min)
+            if shift and calc_res.salida and not calc_res.salida_automatica_aplicada:
                 cruza_medianoche = bool(shift.hora_salida <= shift.hora_entrada)
                 fecha_salida_prog = target_date + timedelta(days=1) if cruza_medianoche else target_date
                 shift_salida_dt = datetime.combine(fecha_salida_prog, shift.hora_salida).replace(tzinfo=mx_tz)
-                salida_dt = calc_res.salida.astimezone(mx_tz) if calc_res.salida.tzinfo else calc_res.salida.replace(tzinfo=mx_tz)
-                if salida_dt > shift_salida_dt + timedelta(minutes=shift.tolerancia_minutos):
-                    extra_sec = (salida_dt - shift_salida_dt).total_seconds()
-                    extra_hours = round(extra_sec / 3600.0, 2)
-                    if extra_hours >= 0.25:  # Mínimo 15 minutos de prolongación
-                        stmt_ot = select(OvertimeAuthorization).where(
-                            OvertimeAuthorization.biometric_user_id == user.id,
-                            OvertimeAuthorization.fecha == target_date,
-                        )
-                        res_ot = await db.execute(stmt_ot)
-                        existing_ot = res_ot.scalar_one_or_none()
-                        if not existing_ot:
-                            new_ot = OvertimeAuthorization(
-                                id=uuid.uuid4(),
-                                biometric_user_id=user.id,
-                                fecha=target_date,
-                                horas_detectadas=Decimal(str(extra_hours)),
-                                horas_autorizadas=Decimal("0.00"),
-                                tipo="doble",
-                                status="pendiente",
-                                motivo="Tiempo extra detectado automáticamente por checada de salida",
-                            )
-                            db.add(new_ot)
-                            await db.flush()
-                        elif existing_ot.status == "pendiente":
-                            existing_ot.horas_detectadas = Decimal(str(extra_hours))
+                salida_dt = labor_law.truncate_to_minute(calc_res.salida.astimezone(mx_tz))
+                extra_min = int((salida_dt - shift_salida_dt).total_seconds()) // 60
+                if extra_min > shift.tolerancia_minutos and extra_min >= 15:
+                    existing_ot = (await db.execute(select(OvertimeAuthorization).where(
+                        OvertimeAuthorization.biometric_user_id == user.id,
+                        OvertimeAuthorization.fecha == target_date,
+                    ))).scalar_one_or_none()
+                    if not existing_ot:
+                        db.add(OvertimeAuthorization(
+                            id=uuid.uuid4(), biometric_user_id=user.id, fecha=target_date,
+                            minutos_detectados=extra_min, minutos_autorizados=0, tipo="doble", status="pendiente",
+                            motivo="Tiempo extra detectado automáticamente por checada de salida",
+                        ))
+                        await db.flush()
+                    elif existing_ot.status == "pendiente":
+                        existing_ot.minutos_detectados = extra_min
 
             # Tiempo extra AUTORIZADO del día. La clasificación dobles/triples se hace para la
             # semana completa en recalculate_week_overtime() (Art. 66/68 reformados).
-            stmt_ot_app = select(OvertimeAuthorization).where(
+            approved_ot = (await db.execute(select(OvertimeAuthorization).where(
                 OvertimeAuthorization.biometric_user_id == user.id,
                 OvertimeAuthorization.fecha == target_date,
                 OvertimeAuthorization.status == "aprobado",
-            )
-            res_ot_app = await db.execute(stmt_ot_app)
-            approved_ot = res_ot_app.scalar_one_or_none()
-            minutos_extra_aut = 0
-            if approved_ot and approved_ot.horas_autorizadas and approved_ot.horas_autorizadas > Decimal("0.00"):
-                horas_extra = approved_ot.horas_autorizadas
-                minutos_extra_aut = labor_law.hours_to_minutes(approved_ot.horas_autorizadas)
-            minutos_programados = scheduled_effective_minutes(shift, target_date.isoweekday()) if not holiday else 0
-            # En una falta se pierde la jornada efectiva programada (sin comida descontable), no el lapso entrada-salida.
-            minutos_no_lab = (minutos_programados if calc_res.status == SummaryStatus.FALTA and minutos_programados
-                              else calc_res.minutos_no_laborados)
+            ))).scalar_one_or_none()
+            minutos_extra_aut = int(approved_ot.minutos_autorizados) if approved_ot else 0
 
-            # Upsert en attendance_summaries con snapshots exactos y días pagaderos
+            values = dict(
+                shift_id=shift.id if shift else None,
+                entrada=calc_res.entrada,
+                salida=calc_res.salida,
+                es_festivo=holiday is not None,
+                salida_automatica_aplicada=calc_res.salida_automatica_aplicada,
+                retardo_minutos=calc_res.retardo_minutos,
+                minutos_programados=calc_res.minutos_programados,
+                minutos_laborados=calc_res.minutos_laborados,
+                minutos_comida=calc_res.minutos_comida,
+                minutos_salida_anticipada=calc_res.minutos_salida_anticipada,
+                minutos_no_laborados=calc_res.minutos_no_laborados,
+                minutos_extra_autorizados=minutos_extra_aut,
+                status=calc_res.status,
+                incident_id=active_incident.id if active_incident else None,
+                tipo_incidencia=calc_res.tipo_incidencia,
+                numero_incapacidad_imss=calc_res.numero_incapacidad_imss,
+                con_goce_sueldo=calc_res.con_goce_sueldo,
+                notes=notes,
+                calculated_at=datetime.now(timezone.utc),
+            )
             stmt_upsert = (
                 insert(AttendanceSummary)
-                .values(
-                    id=uuid.uuid4(),
-                    fecha=target_date,
-                    employee_pin=user.pin,
-                    biometric_user_id=user.id,
-                    shift_id=shift.id if shift else None,
-                    entrada=calc_res.entrada,
-                    salida=calc_res.salida,
-                    horas_trabajadas=calc_res.horas_trabajadas,
-                    horas_comida=calc_res.horas_comida,
-                    horas_extra=horas_extra,
-                    horas_extra_dobles=horas_extra_dobles,
-                    horas_extra_triples=horas_extra_triples,
-                    es_festivo=holiday is not None,
-                    salida_automatica_aplicada=calc_res.salida_automatica_aplicada,
-                    retardo_minutos=calc_res.retardo_minutos,
-                    retardo_segundos=calc_res.retardo_segundos,
-                    salida_anticipada_segundos=calc_res.salida_anticipada_segundos,
-                    laborado_segundos=calc_res.laborado_segundos,
-                    comida_segundos=calc_res.comida_segundos,
-                    duracion_turno_segundos=calc_res.duracion_turno_segundos,
-                    minutos_no_laborados=minutos_no_lab,
-                    dias_pagaderos=calc_res.dias_pagaderos,
-                    status=calc_res.status,
-                    incident_id=active_incident.id if active_incident else None,
-                    tipo_incidencia=calc_res.tipo_incidencia,
-                    numero_incapacidad_imss=calc_res.numero_incapacidad_imss,
-                    con_goce_sueldo=calc_res.con_goce_sueldo,
-                    notes=notes,
-                    minutos_retardo_descontados=calc_res.minutos_retardo_descontados,
-                    minutos_salida_anticipada=calc_res.minutos_salida_anticipada,
-                    minutos_extra_autorizados=minutos_extra_aut,
-                    minutos_programados=minutos_programados,
-                    calculated_at=datetime.now(timezone.utc),
-                )
-                .on_conflict_do_update(
-                    index_elements=["fecha", "employee_pin"],
-                    set_={
-                        "shift_id": shift.id if shift else None,
-                        "entrada": calc_res.entrada,
-                        "salida": calc_res.salida,
-                        "horas_trabajadas": calc_res.horas_trabajadas,
-                        "horas_comida": calc_res.horas_comida,
-                        "horas_extra": horas_extra,
-                        "horas_extra_dobles": horas_extra_dobles,
-                        "horas_extra_triples": horas_extra_triples,
-                        "es_festivo": holiday is not None,
-                        "salida_automatica_aplicada": calc_res.salida_automatica_aplicada,
-                        "retardo_minutos": calc_res.retardo_minutos,
-                        "retardo_segundos": calc_res.retardo_segundos,
-                        "salida_anticipada_segundos": calc_res.salida_anticipada_segundos,
-                        "laborado_segundos": calc_res.laborado_segundos,
-                        "comida_segundos": calc_res.comida_segundos,
-                        "duracion_turno_segundos": calc_res.duracion_turno_segundos,
-                        "minutos_no_laborados": minutos_no_lab,
-                        "dias_pagaderos": calc_res.dias_pagaderos,
-                        "status": calc_res.status,
-                        "incident_id": active_incident.id if active_incident else None,
-                        "tipo_incidencia": calc_res.tipo_incidencia,
-                        "numero_incapacidad_imss": calc_res.numero_incapacidad_imss,
-                        "con_goce_sueldo": calc_res.con_goce_sueldo,
-                        "notes": notes,
-                        "minutos_retardo_descontados": calc_res.minutos_retardo_descontados,
-                        "minutos_salida_anticipada": calc_res.minutos_salida_anticipada,
-                        "minutos_extra_autorizados": minutos_extra_aut,
-                        "minutos_programados": minutos_programados,
-                        "calculated_at": datetime.now(timezone.utc),
-                    },
-                )
+                .values(id=uuid.uuid4(), fecha=target_date, employee_pin=user.pin, biometric_user_id=user.id, **values)
+                .on_conflict_do_update(index_elements=["fecha", "employee_pin"], set_=values)
             )
             await db.execute(stmt_upsert)
             await recalculate_week_overtime(db, user, target_date, week_start_dow)
@@ -399,8 +329,8 @@ async def recalculate_week_overtime(db, user: BiometricUser, any_date: date, wee
     inputs = []
     for ot in ots:
         s = sums.get(ot.fecha)
-        laborado_min = int((s.laborado_segundos or 0) // 60) if s else 0
-        autorizados = labor_law.hours_to_minutes(ot.horas_autorizadas)
+        laborado_min = int(s.minutos_laborados or 0) if s else 0
+        autorizados = int(ot.minutos_autorizados or 0)
         inputs.append(labor_law.OvertimeDayInput(
             fecha=ot.fecha,
             minutos_autorizados=autorizados,
@@ -422,8 +352,6 @@ async def recalculate_week_overtime(db, user: BiometricUser, any_date: date, wee
             alertas.extend(a for a in split.alertas if a not in alertas)
         s.minutos_extra_dobles = dob
         s.minutos_extra_triples = tri
-        s.horas_extra_dobles = labor_law.minutes_to_hours(dob)
-        s.horas_extra_triples = labor_law.minutes_to_hours(tri)
         s.alertas_legales = alertas
     await db.flush()
 

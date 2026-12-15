@@ -1,19 +1,11 @@
+import { hm } from '@/lib/utils';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Info, Save, RotateCcw, Scale } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, Save, Scale } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import type { Shift } from '@/types';
-import {
-  DIAS,
-  hm,
-  getShiftDays,
-  previewCompliance,
-  putShiftDays,
-  type ComplianceReport,
-  type DaySchedule,
-  type Hallazgo,
-} from '@/api/labor';
+import { DIAS, getShiftDays, previewCompliance, putShiftDays, type ComplianceReport, type DaySchedule, type Hallazgo } from '@/api/labor';
 
 interface Props {
   open: boolean;
@@ -36,29 +28,20 @@ interface Row {
 
 const t5 = (v?: string | null) => (v ? v.substring(0, 5) : '');
 
+/** Fila nueva: copia el primer día capturado del turno (o 08:00-17:00 con comida 13:00-14:00). */
 function blankRow(shift: Shift, activo: boolean): Row {
-  const s: any = shift;
+  const b = [...(shift.dias || [])].sort((x, y) => x.dia_semana - y.dia_semana)[0];
   return {
     activo,
-    hora_entrada: t5(shift.hora_entrada) || '08:00',
-    hora_salida: t5(shift.hora_salida) || '17:00',
-    hora_inicio_comida: t5(s.hora_inicio_comida),
-    hora_fin_comida: t5(s.hora_fin_comida),
-    comida_descontable: s.comida_descontable ?? true,
-    hora_inicio_descanso: t5(s.hora_inicio_picnic),
-    hora_fin_descanso: t5(s.hora_fin_picnic),
-    descanso_descontable: s.picnic_descontable ?? false,
+    hora_entrada: t5(b?.hora_entrada) || '08:00',
+    hora_salida: t5(b?.hora_salida) || '17:00',
+    hora_inicio_comida: b ? t5(b.hora_inicio_comida) : '13:00',
+    hora_fin_comida: b ? t5(b.hora_fin_comida) : '14:00',
+    comida_descontable: b?.comida_descontable ?? true,
+    hora_inicio_descanso: t5(b?.hora_inicio_descanso),
+    hora_fin_descanso: t5(b?.hora_fin_descanso),
+    descanso_descontable: b?.descanso_descontable ?? false,
   };
-}
-
-/** Minutos entre dos "HH:MM" (cruza medianoche si fin <= inicio). Aritmética entera. */
-function span(a: string, b: string): number {
-  if (!a || !b) return 0;
-  const [ah, am] = a.split(':').map(Number);
-  const [bh, bm] = b.split(':').map(Number);
-  let d = bh * 60 + bm - (ah * 60 + am);
-  if (d <= 0) d += 1440;
-  return d;
 }
 
 function toPayload(rows: Record<number, Row>): DaySchedule[] {
@@ -73,11 +56,11 @@ function toPayload(rows: Record<number, Row>): DaySchedule[] {
         hora_salida: r.hora_salida,
         hora_inicio_comida: comida ? r.hora_inicio_comida : null,
         hora_fin_comida: comida ? r.hora_fin_comida : null,
-        minutos_comida: comida ? span(r.hora_inicio_comida, r.hora_fin_comida) : 0,
+        minutos_comida: 0, // el servidor lo deriva de inicio/fin
         comida_descontable: r.comida_descontable,
         hora_inicio_descanso: desc ? r.hora_inicio_descanso : null,
         hora_fin_descanso: desc ? r.hora_fin_descanso : null,
-        minutos_descanso: desc ? span(r.hora_inicio_descanso, r.hora_fin_descanso) : 0,
+        minutos_descanso: 0, // el servidor lo deriva de inicio/fin
         descanso_descontable: r.descanso_descontable,
       };
     });
@@ -127,7 +110,6 @@ export const ShiftDaySchedulesModal: React.FC<Props> = ({ open, shift, onOpenCha
   const [report, setReport] = useState<ComplianceReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [usesGeneral, setUsesGeneral] = useState(false);
   const timer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
@@ -137,7 +119,7 @@ export const ShiftDaySchedulesModal: React.FC<Props> = ({ open, shift, onOpenCha
     getShiftDays(shift.id)
       .then(days => {
         const r: Record<number, Row> = {};
-        const laborales: number[] = (shift as any).dias_laborales || [1, 2, 3, 4, 5];
+        const laborales: number[] = shift.dias_laborales || [1, 2, 3, 4, 5];
         for (let d = 1; d <= 7; d++) r[d] = blankRow(shift, laborales.includes(d));
         days.forEach(x => {
           r[x.dia_semana] = {
@@ -152,7 +134,6 @@ export const ShiftDaySchedulesModal: React.FC<Props> = ({ open, shift, onOpenCha
             descanso_descontable: x.descanso_descontable,
           };
         });
-        setUsesGeneral(days.length === 0);
         setRows(r);
       })
       .catch(e => setError(e.message));
@@ -209,7 +190,6 @@ export const ShiftDaySchedulesModal: React.FC<Props> = ({ open, shift, onOpenCha
           <DialogDescription>
             Captura entrada, salida, comida y descanso de cada día. El sistema valida contra la jornada máxima legal
             de la semana actual y proyecta 2026–2030 (la jornada semanal baja 2 h cada 1 de enero hasta 40 h).
-            {usesGeneral && ' Este turno aún usa su horario general para todos los días.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -333,9 +313,6 @@ export const ShiftDaySchedulesModal: React.FC<Props> = ({ open, shift, onOpenCha
         {error && <div className="mt-3 text-xs rounded border border-rose-500/40 bg-rose-500/10 text-rose-300 px-3 py-2">{error}</div>}
 
         <div className="flex justify-between gap-2 mt-4">
-          <Button variant="outline" size="sm" disabled={saving} onClick={() => save([])} title="Borra el horario por día y vuelve al horario general del turno">
-            <RotateCcw className="h-3.5 w-3.5 mr-1" /> Usar horario general
-          </Button>
           <div className="flex gap-2">
             <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>Cancelar</Button>
             <Button size="sm" disabled={saving || payload.length === 0 || (sa ? !sa.cumple : false)} onClick={() => save(payload)}>

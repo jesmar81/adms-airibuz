@@ -1,6 +1,6 @@
 import uuid
 from datetime import date, datetime, time
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict
 
 
@@ -8,8 +8,7 @@ class BreakScheduleOverrideBase(BaseModel):
     biometric_user_id: Optional[uuid.UUID] = None
     shift_id: Optional[uuid.UUID] = None
     fecha: date
-    tipo: str = "picnic"  # 'picnic', 'comida', 'pausa_activa', o nombre de pausa personalizada
-    pausa_id: Optional[str] = None
+    tipo: Literal["comida", "descanso"] = "descanso"
     hora_inicio_autorizada: time
     hora_fin_autorizada: time
     minutos_autorizados: Optional[int] = None

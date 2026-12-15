@@ -1,11 +1,12 @@
+import { hm } from '@/lib/utils';
 import React from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Briefcase, Clock, Flame, AlertCircle, ArrowUpRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 interface PayrollSummaryCardProps {
-  totalHoursWorked?: number;
-  totalOvertimeHours?: number;
+  totalMinutesWorked?: number;
+  totalOvertimeMinutes?: number;
   totalLateMinutes?: number;
   totalEvaluated?: number;
   onNavigateToOvertime?: () => void;
@@ -13,18 +14,14 @@ interface PayrollSummaryCardProps {
 }
 
 export const PayrollSummaryCard: React.FC<PayrollSummaryCardProps> = ({
-  totalHoursWorked = 0,
-  totalOvertimeHours = 0,
+  totalMinutesWorked = 0,
+  totalOvertimeMinutes = 0,
   totalLateMinutes = 0,
   totalEvaluated = 0,
   onNavigateToOvertime,
   className,
 }) => {
-  // Convert late minutes to hours and minutes for readability
-  const lateHours = Math.floor(totalLateMinutes / 60);
-  const lateMins = totalLateMinutes % 60;
-  const lateFormatted =
-    lateHours > 0 ? `${lateHours}h ${lateMins}m` : `${totalLateMinutes} min`;
+  const lateFormatted = hm(totalLateMinutes);
 
   return (
     <Card className={cn('border-border/80 bg-card/70 backdrop-blur-sm', className)}>
@@ -63,7 +60,7 @@ export const PayrollSummaryCard: React.FC<PayrollSummaryCardProps> = ({
             </div>
             <div>
               <div className="text-xl font-bold font-mono text-foreground">
-                {totalHoursWorked.toFixed(1)}
+                {hm(totalMinutesWorked)}
                 <span className="text-xs text-muted-foreground font-normal ml-1">hrs</span>
               </div>
               <p className="text-[10px] text-muted-foreground mt-0.5">
@@ -80,7 +77,7 @@ export const PayrollSummaryCard: React.FC<PayrollSummaryCardProps> = ({
             </div>
             <div>
               <div className="text-xl font-bold font-mono text-amber-400">
-                {totalOvertimeHours.toFixed(1)}
+                {hm(totalOvertimeMinutes)}
                 <span className="text-xs text-muted-foreground font-normal ml-1">hrs</span>
               </div>
               <p className="text-[10px] text-muted-foreground mt-0.5">

@@ -1,6 +1,5 @@
 import uuid
 from datetime import date, datetime
-from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
@@ -67,16 +66,10 @@ def test_calculate_day_vacation_excludes_rest_days():
        se marca como DIA_LIBRE / descanso_semanal con goce de salario de descanso (1.0000 d) y 0.00 h trabajadas.
     2. Si es día laboral (ej. Miércoles), se asigna JUSTIFICADO / vacaciones con 8.00 h y 1.0000 d pagadero.
     """
-    mock_shift = Shift(
-        id=uuid.uuid4(),
-        nombre="Turno Administrativo",
-        hora_entrada=datetime.strptime("09:00", "%H:%M").time(),
-        hora_salida=datetime.strptime("18:00", "%H:%M").time(),
-        tolerancia_minutos=15,
-        dias_laborales=[1, 2, 3, 4, 5],  # Lunes a Viernes
-        minutos_comida=60,
-        comida_descontable=True,
-    )
+    from datetime import time
+    from tests.helpers import make_shift, view
+
+    shift, rows = make_shift(entrada=time(9, 0), salida=time(18, 0), tolerancia=15)
 
     mock_vacation_incident = EmployeeIncident(
         id=uuid.uuid4(),
@@ -99,7 +92,7 @@ def test_calculate_day_vacation_excludes_rest_days():
     res_sabado = AttendanceCalculationEngine.calculate_day(
         target_date=sabado,
         employee_pin="1001",
-        shift=mock_shift,
+        shift=view(shift, rows, sabado),
         raw_punches=[],
         incident=mock_vacation_incident,
         holiday=None,
@@ -107,8 +100,8 @@ def test_calculate_day_vacation_excludes_rest_days():
 
     assert res_sabado.status == SummaryStatus.DIA_LIBRE
     assert res_sabado.tipo_incidencia == "descanso_semanal"
-    assert res_sabado.dias_pagaderos == Decimal("1.0000")
-    assert res_sabado.horas_trabajadas == Decimal("0.00")
+    assert res_sabado.minutos_programados == 0
+    assert res_sabado.minutos_no_laborados == 0
     assert "Descanso semanal durante periodo vacacional" in res_sabado.notes
 
     # Caso B: Miércoles 2026-10-14 (Día laboral dentro del periodo de vacaciones)
@@ -118,7 +111,7 @@ def test_calculate_day_vacation_excludes_rest_days():
     res_miercoles = AttendanceCalculationEngine.calculate_day(
         target_date=miercoles,
         employee_pin="1001",
-        shift=mock_shift,
+        shift=view(shift, rows, miercoles),
         raw_punches=[],
         incident=mock_vacation_incident,
         holiday=None,
@@ -126,8 +119,9 @@ def test_calculate_day_vacation_excludes_rest_days():
 
     assert res_miercoles.status == SummaryStatus.JUSTIFICADO
     assert res_miercoles.tipo_incidencia == "vacaciones"
-    assert res_miercoles.dias_pagaderos == Decimal("1.0000")
-    assert res_miercoles.horas_trabajadas == Decimal("8.00")
+    assert res_miercoles.con_goce_sueldo is True
+    assert res_miercoles.minutos_programados == 480
+    assert res_miercoles.minutos_no_laborados == 0
     assert "Vacaciones: Vacaciones Anuales" in res_miercoles.notes
 
 

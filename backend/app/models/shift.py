@@ -18,25 +18,13 @@ class Shift(Base, TimestampMixin):
     dias_laborales: Mapped[list] = mapped_column(JSONB, default=lambda: [1, 2, 3, 4, 5], nullable=False)  # 1=Lun .. 7=Dom
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
-    hora_inicio_comida: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
-    hora_fin_comida: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
-    minutos_comida: Mapped[int] = mapped_column(Integer, default=60, nullable=True)
-    comida_descontable: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true', nullable=False)
     salida_automatica: Mapped[bool] = mapped_column(Boolean, default=False, nullable=True)
-
-    # Horario de descanso / picnic breve (editable)
-    hora_inicio_picnic: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
-    hora_fin_picnic: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
-    minutos_picnic: Mapped[Optional[int]] = mapped_column(Integer, default=10, nullable=True)
-    picnic_descontable: Mapped[bool] = mapped_column(Boolean, default=False, nullable=True)
-
-    # Pausas y descansos adicionales configurables dinámicamente con todas las reglas
-    pausas_adicionales: Mapped[list] = mapped_column(JSONB, default=list, server_default='[]', nullable=False)
+    # hora_entrada/hora_salida/dias_laborales son un RESUMEN sincronizado del horario por día
+    # (shift_day_schedules), que es la única fuente del horario, comida y descanso.
 
     user_shifts: Mapped[List["UserShift"]] = relationship(back_populates="shift")
     summaries: Mapped[List["AttendanceSummary"]] = relationship(back_populates="shift")
     break_overrides: Mapped[List["BreakScheduleOverride"]] = relationship(back_populates="shift")
-    break_configs: Mapped[List["ShiftBreakConfig"]] = relationship("ShiftBreakConfig", back_populates="shift")
     day_schedules: Mapped[List["ShiftDaySchedule"]] = relationship(
         "ShiftDaySchedule",
         back_populates="shift",

@@ -1,3 +1,4 @@
+import type { DaySchedule } from '../api/labor';
 // ==========================================
 // ADMS ZKTeco SilkFP-100TA Enterprise Types
 // ==========================================
@@ -101,41 +102,34 @@ export interface AttendancePunch {
   operator?: string | null;
 }
 
-export interface ShiftBreakRule {
-  id?: string;
-  nombre: string;
-  tipo: string;
-  hora_inicio?: string | null;
-  hora_fin?: string | null;
-  minutos: number;
-  tolerancia_minutos?: number;
-  es_descontable: boolean;
-  es_obligatoria?: boolean;
-  requiere_checada?: boolean;
-  dias_aplicables?: number[];
-}
-
+/** Reglas del turno + horario por día (única captura de entrada, salida, comida y descanso). */
 export interface Shift {
   id: string;
   nombre: string;
-  hora_entrada: string; // "08:00:00"
-  hora_salida: string;  // "17:00:00"
-  tolerancia_minutos: number; // e.g. 10
-  retardo_mayor_minutos: number; // e.g. 30
-  dias_laborales: number[]; // [1, 2, 3, 4, 5] (1=Lunes .. 7=Domingo)
-  is_active: boolean;
-  assigned_employees_count?: number;
-  hora_inicio_comida?: string | null;
-  hora_fin_comida?: string | null;
-  minutos_comida?: number | null;
-  comida_descontable?: boolean;
+  tolerancia_minutos: number;
+  retardo_mayor_minutos: number;
   salida_automatica?: boolean;
-  hora_inicio_picnic?: string | null;
-  hora_fin_picnic?: string | null;
-  minutos_picnic?: number | null;
-  picnic_descontable?: boolean;
-  pausas_adicionales?: ShiftBreakRule[];
+  is_active: boolean;
+  /** Resumen sincronizado del horario por día (solo lectura). */
+  hora_entrada: string;
+  hora_salida: string;
+  dias_laborales: number[];
+  dias: DaySchedule[];
+  efectivo_semanal_minutos: number;
+  assigned_employees_count?: number;
 }
+
+export interface ShiftCreate {
+  nombre: string;
+  tolerancia_minutos: number;
+  retardo_mayor_minutos: number;
+  salida_automatica: boolean;
+  is_active: boolean;
+  dias: DaySchedule[];
+  forzar?: boolean;
+}
+
+export type ShiftUpdate = Partial<Omit<ShiftCreate, 'dias' | 'forzar'>>;
 
 export interface UserShiftAssignment {
   id?: string;
@@ -168,8 +162,8 @@ export interface OvertimeAuthorization {
   employee_pin?: string;
   employee_name?: string;
   fecha: string;
-  horas_detectadas: number;
-  horas_autorizadas: number;
+  minutos_detectados: number;
+  minutos_autorizados: number;
   tipo: 'doble' | 'triple';
   status: 'pendiente' | 'aprobado' | 'rechazado';
   motivo?: string | null;
@@ -177,7 +171,7 @@ export interface OvertimeAuthorization {
   aprobado_at?: string | null;
   created_at: string;
   lft_warning?: string | null;
-  semana_horas_acumuladas?: number;
+  semana_minutos_acumulados?: number;
   semana_dias_acumulados?: number;
 }
 
@@ -186,7 +180,7 @@ export interface BreakScheduleOverride {
   biometric_user_id?: string | null;
   shift_id?: string | null;
   fecha: string;
-  tipo: 'picnic' | 'comida';
+  tipo: 'descanso' | 'comida';
   hora_inicio_autorizada: string;
   hora_fin_autorizada: string;
   minutos_autorizados?: number | null;
@@ -212,11 +206,14 @@ export interface AttendanceSummary {
   shift_name: string;
   entrada: string | null;
   salida: string | null;
-  horas_trabajadas: number;
-  horas_comida?: number;
-  horas_extra?: number;
-  horas_extra_dobles?: number;
-  horas_extra_triples?: number;
+  minutos_programados: number;
+  minutos_laborados: number;
+  minutos_comida: number;
+  minutos_salida_anticipada: number;
+  minutos_no_laborados: number;
+  minutos_extra_autorizados: number;
+  minutos_extra_dobles: number;
+  minutos_extra_triples: number;
   es_festivo?: boolean;
   salida_automatica_aplicada?: boolean;
   retardo_minutos: number;
@@ -235,8 +232,8 @@ export interface DashboardMetrics {
   absencesToday: number;
   onTimeToday?: number;
   incidentsToday?: number;
-  totalHoursWorkedToday?: number;
-  totalOvertimeHoursToday?: number;
+  totalMinutesWorkedToday?: number;
+  totalOvertimeMinutesToday?: number;
   totalLateMinutesToday?: number;
   activeDevicesCount: number;
   totalDevicesCount: number;
@@ -423,7 +420,7 @@ export interface AttendanceManualUpdate {
 // Periodos de Nómina y Cierres Quincenales/Semanales
 // ==========================================
 
-export type PayrollPeriodType = 'semanal' | 'quincenal' | 'catorcenal' | 'mensual';
+export type PayrollPeriodType = 'semanal';
 export type PayrollPeriodStatus = 'abierto' | 'cerrado' | 'enviado';
 
 export interface PayrollPeriod {
@@ -445,42 +442,31 @@ export interface PayrollPeriod {
   updated_at?: string;
 }
 
-export interface PayrollPeriodCreate {
-  nombre: string;
-  tipo: PayrollPeriodType;
-  fecha_inicio: string;
-  fecha_fin: string;
-  notas?: string | null;
-}
-
 export interface PayrollEmployeeConsolidated {
-  user_id?: string | null;
   pin: string;
   numero_trabajador?: string | null;
   employee_name: string;
   rfc?: string | null;
   curp?: string | null;
   nss_imss?: string | null;
-  salario_diario?: number;
-  salario_diario_cotizacion?: number;
   dias_trabajados: number;
   dias_descanso: number;
   dias_festivos: number;
   dias_festivos_laborados: number;
   faltas: number;
-  faltas_injustificadas?: number;
-  faltas_justificadas?: number;
-  incapacidades?: number;
-  vacaciones?: number;
-  permisos?: number;
+  faltas_justificadas: number;
+  incapacidades: number;
+  vacaciones: number;
+  permisos: number;
   retardos: number;
-  retardo_minutos_total: number;
-  incidencias: number;
-  horas_trabajadas_total: number;
-  horas_comida_total: number;
-  horas_extra_dobles_total: number;
-  horas_extra_triples_total: number;
-  dias_pagaderos: number;
+  jornadas_pendientes: number;
+  minutos_programados: number;
+  minutos_laborados: number;
+  minutos_retardo: number;
+  minutos_salida_anticipada: number;
+  minutos_no_laborados: number;
+  minutos_extra_dobles: number;
+  minutos_extra_triples: number;
 }
 
 export interface PayrollPeriodDetail {
@@ -488,15 +474,17 @@ export interface PayrollPeriodDetail {
   employees: PayrollEmployeeConsolidated[];
   totales: {
     total_colaboradores: number;
-    total_horas_trabajadas: number;
-    total_horas_extra_dobles: number;
-    total_horas_extra_triples: number;
-    total_faltas: number;
-    total_retardos: number;
-    total_incapacidades?: number;
-    total_vacaciones?: number;
-    total_faltas_justificadas?: number;
-    total_permisos?: number;
+    minutos_laborados: number;
+    minutos_no_laborados: number;
+    minutos_extra_dobles: number;
+    minutos_extra_triples: number;
+    faltas: number;
+    retardos: number;
+    incapacidades: number;
+    vacaciones: number;
+    faltas_justificadas: number;
+    permisos: number;
+    jornadas_pendientes: number;
   };
 }
 

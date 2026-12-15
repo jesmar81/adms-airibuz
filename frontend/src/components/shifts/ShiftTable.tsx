@@ -11,6 +11,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { Shift } from '@/types';
+import { hm } from '@/lib/utils';
+import { DIAS } from '@/api/labor';
 
 interface ShiftTableProps {
   shifts: Shift[];
@@ -18,15 +20,23 @@ interface ShiftTableProps {
   onEditDays?: (shift: Shift) => void;
 }
 
-const DAY_LABELS: Record<number, string> = {
-  1: 'Lun',
-  2: 'Mar',
-  3: 'Mié',
-  4: 'Jue',
-  5: 'Vie',
-  6: 'Sáb',
-  7: 'Dom',
-};
+/** Horario: uno solo si todos los días son iguales; si no, "Varía por día". */
+function horarios(shift: Shift): string {
+  const set = new Set((shift.dias || []).map(d => `${d.hora_entrada.substring(0, 5)} - ${d.hora_salida.substring(0, 5)}`));
+  if (set.size === 0) return 'Sin horario';
+  return set.size === 1 ? [...set][0] : 'Varía por día';
+}
+
+function pausas(shift: Shift, tipo: 'comida' | 'descanso'): string {
+  const set = new Set(
+    (shift.dias || []).map(d => {
+      const min = tipo === 'comida' ? d.minutos_comida : d.minutos_descanso;
+      const desc = tipo === 'comida' ? d.comida_descontable : d.descanso_descontable;
+      return min ? `${min} min${desc ? '' : ' (pagado)'}` : 'Sin';
+    }),
+  );
+  return set.size === 1 ? [...set][0] : 'Varía por día';
+}
 
 export const ShiftTable: React.FC<ShiftTableProps> = ({ shifts, onEdit, onEditDays }) => {
   return (
@@ -36,8 +46,8 @@ export const ShiftTable: React.FC<ShiftTableProps> = ({ shifts, onEdit, onEditDa
           <TableRow>
             <TableHead>Nombre del Turno</TableHead>
             <TableHead>Horario Laboral</TableHead>
-            <TableHead>Horario de Comida</TableHead>
-            <TableHead>Picnic / Descanso</TableHead>
+            <TableHead>Comida / Descanso</TableHead>
+            <TableHead>Jornada semanal</TableHead>
             <TableHead>Salida Automática</TableHead>
             <TableHead>Tolerancia</TableHead>
             <TableHead>Días de la Semana</TableHead>
@@ -56,38 +66,25 @@ export const ShiftTable: React.FC<ShiftTableProps> = ({ shifts, onEdit, onEditDa
               <TableCell className="font-mono text-xs">
                 <span className="flex items-center gap-1.5 font-bold text-foreground">
                   <Clock className="h-3.5 w-3.5 text-primary" />
-                  {shift.hora_entrada.substring(0, 5)} - {shift.hora_salida.substring(0, 5)}
+                  {horarios(shift)}
                 </span>
               </TableCell>
 
               <TableCell className="font-mono text-xs">
-                {shift.hora_inicio_comida && shift.hora_fin_comida ? (
-                  <span className="flex items-center gap-1.5 text-foreground">
+                <span className="flex flex-col gap-0.5 text-foreground">
+                  <span className="flex items-center gap-1.5">
                     <Utensils className="h-3.5 w-3.5 text-amber-400" />
-                    {shift.hora_inicio_comida.substring(0, 5)} - {shift.hora_fin_comida.substring(0, 5)}
-                    <span className="text-[10px] text-muted-foreground font-sans">({shift.minutos_comida || 60}m)</span>
+                    {pausas(shift, 'comida')}
                   </span>
-                ) : (
-                  <span className="text-muted-foreground/60 text-[11px] flex items-center gap-1">
-                    <Utensils className="h-3 w-3" />
-                    {shift.minutos_comida ? `${shift.minutos_comida} min` : 'No asignado'}
+                  <span className="flex items-center gap-1.5 text-muted-foreground">
+                    <Coffee className="h-3.5 w-3.5 text-amber-500" />
+                    {pausas(shift, 'descanso')}
                   </span>
-                )}
+                </span>
               </TableCell>
 
-              <TableCell className="font-mono text-xs">
-                {shift.hora_inicio_picnic && shift.hora_fin_picnic ? (
-                  <span className="flex items-center gap-1.5 text-foreground">
-                    <Coffee className="h-3.5 w-3.5 text-amber-500" />
-                    {shift.hora_inicio_picnic.substring(0, 5)} - {shift.hora_fin_picnic.substring(0, 5)}
-                    <span className="text-[10px] text-muted-foreground font-sans">({shift.minutos_picnic || 10}m)</span>
-                  </span>
-                ) : (
-                  <span className="text-muted-foreground/60 text-[11px] flex items-center gap-1">
-                    <Coffee className="h-3 w-3" />
-                    {shift.minutos_picnic ? `${shift.minutos_picnic} min` : '11:00-11:10'}
-                  </span>
-                )}
+              <TableCell className="font-mono text-xs font-bold">
+                {hm(shift.efectivo_semanal_minutos)} h
               </TableCell>
 
               <TableCell>
@@ -122,7 +119,7 @@ export const ShiftTable: React.FC<ShiftTableProps> = ({ shifts, onEdit, onEditDa
                             : 'bg-muted/40 text-muted-foreground/50'
                         }`}
                       >
-                        {DAY_LABELS[d]}
+                        {DIAS[d].substring(0, 3)}
                       </span>
                     );
                   })}

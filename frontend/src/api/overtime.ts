@@ -20,7 +20,7 @@ export async function getOvertimeList(params?: {
 export async function authorizeOvertime(
   id: string,
   data: {
-    horas_autorizadas: number;
+    minutos_autorizados?: number;
     tipo: 'doble' | 'triple';
     motivo?: string;
     action: 'aprobar' | 'rechazar';
@@ -35,8 +35,8 @@ export async function authorizeOvertime(
 export async function createManualOvertime(data: {
   biometric_user_id: string;
   fecha: string; // YYYY-MM-DD
-  horas: number;
-  tipo?: 'auto' | 'doble' | 'triple';
+  minutos: number;
+  tipo?: 'doble' | 'triple';
   status?: 'aprobado' | 'pendiente';
   motivo?: string;
 }): Promise<OvertimeAuthorization> {

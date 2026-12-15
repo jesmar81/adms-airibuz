@@ -1,3 +1,4 @@
+import { hm } from '@/lib/utils';
 import React, { useState, useEffect } from 'react';
 import {
   FileSpreadsheet,
@@ -69,7 +70,7 @@ export const ReportsPage: React.FC = () => {
 
   // Aggregated KPIs for filtered records
   const totalRecords = summaries.length;
-  const totalHoras = summaries.reduce((acc, s) => acc + (Number(s.horas_trabajadas) || 0), 0);
+  const totalMinutos = summaries.reduce((acc, s) => acc + (Number(s.minutos_laborados) || 0), 0);
   const totalRetardosMin = summaries.reduce((acc, s) => acc + (Number(s.retardo_minutos) || 0), 0);
   const totalFaltas = summaries.filter(s => s.status === 'falta').length;
 
@@ -196,7 +197,7 @@ export const ReportsPage: React.FC = () => {
 
             <div className="rounded-xl border border-border/80 bg-card/60 p-3">
               <div className="text-[10px] text-muted-foreground uppercase font-semibold">Horas Efectivas</div>
-              <div className="text-xl font-bold font-mono text-primary">{totalHoras.toFixed(1)} hrs</div>
+              <div className="text-xl font-bold font-mono text-primary">{hm(totalMinutos)} h</div>
             </div>
 
             <div className="rounded-xl border border-border/80 bg-card/60 p-3">

@@ -1,5 +1,5 @@
 import uuid
-from typing import List, Optional
+from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,9 +9,39 @@ from app.api.deps import get_current_user, get_db
 from app.models.shift import Shift, UserShift
 from app.models.user import BiometricUser
 from app.schemas.auth import UserProfile
+from app.schemas.labor import DayScheduleOut
 from app.schemas.shift import ShiftCreate, ShiftResponse, ShiftUpdate, UserShiftAssign
 
 router = APIRouter(prefix="/shifts", tags=["Turnos y Horarios"])
+
+
+async def _shift_response(db: AsyncSession, s: Shift) -> ShiftResponse:
+    from datetime import date as dt_date
+    from app.core.labor_law import schedule_effective_minutes
+    from app.models.shift_day_schedule import ShiftDaySchedule
+    from app.services.schedule_resolver import shift_to_day_schedules
+
+    today = dt_date.today()
+    assigned = (await db.execute(
+        select(func.count(func.distinct(UserShift.biometric_user_id)))
+        .join(BiometricUser, BiometricUser.id == UserShift.biometric_user_id)
+        .where(
+            UserShift.shift_id == s.id,
+            (UserShift.end_date.is_(None) | (UserShift.end_date >= today)),
+            BiometricUser.is_active.is_(True),
+        )
+    )).scalar() or 0
+    rows = (await db.execute(
+        select(ShiftDaySchedule).where(ShiftDaySchedule.shift_id == s.id).order_by(ShiftDaySchedule.dia_semana)
+    )).scalars().all()
+    return ShiftResponse(
+        id=s.id, nombre=s.nombre, tolerancia_minutos=s.tolerancia_minutos, retardo_mayor_minutos=s.retardo_mayor_minutos,
+        salida_automatica=bool(s.salida_automatica), is_active=s.is_active,
+        hora_entrada=s.hora_entrada, hora_salida=s.hora_salida, dias_laborales=list(s.dias_laborales or []),
+        dias=[DayScheduleOut.model_validate(r) for r in rows],
+        efectivo_semanal_minutos=schedule_effective_minutes(shift_to_day_schedules(s, rows)),
+        assigned_employees_count=assigned, created_at=s.created_at, updated_at=s.updated_at,
+    )
 
 
 @router.get("", response_model=List[ShiftResponse])
@@ -19,33 +49,9 @@ async def list_shifts(
     db: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
 ):
-    """Consulta los turnos laborales configurados en la organización."""
-    stmt = select(Shift).order_by(Shift.nombre.asc())
-    res = await db.execute(stmt)
-    shifts = res.scalars().all()
-
-    from datetime import date as dt_date
-    today = dt_date.today()
-
-    # Contar empleados asignados activos por turno
-    results = []
-    for s in shifts:
-        count_stmt = (
-            select(func.count(func.distinct(UserShift.biometric_user_id)))
-            .join(BiometricUser, BiometricUser.id == UserShift.biometric_user_id)
-            .where(
-                UserShift.shift_id == s.id,
-                (UserShift.end_date.is_(None) | (UserShift.end_date >= today)),
-                BiometricUser.is_active == True,
-            )
-        )
-        assigned_count = (await db.execute(count_stmt)).scalar() or 0
-        resp = ShiftResponse.model_validate(s, from_attributes=True).model_copy(
-            update={"assigned_employees_count": assigned_count}
-        )
-        results.append(resp)
-
-    return results
+    """Turnos con sus reglas y su horario por día."""
+    shifts = (await db.execute(select(Shift).order_by(Shift.nombre.asc()))).scalars().all()
+    return [await _shift_response(db, s) for s in shifts]
 
 
 @router.post("", response_model=ShiftResponse, status_code=status.HTTP_201_CREATED)
@@ -54,31 +60,37 @@ async def create_shift(
     db: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
 ):
-    """Crea una nueva plantilla de turno laboral con horarios de comida, tolerancias y salida automática."""
+    """Crea un turno con su horario por día. Se rechaza si no cumple la jornada máxima de la semana actual."""
+    from app.api.v1.labor import _compliance_report, _to_day_schedules
+    from app.models.shift_day_schedule import ShiftDaySchedule
+    from app.services.app_settings import get_week_start
+    from app.services.schedule_resolver import sync_shift_summary
+
+    report = _compliance_report(_to_day_schedules(payload.dias), await get_week_start(db))
+    if not report["semana_actual"]["cumple"] and not (payload.forzar and current_user.role in ("admin", "superadmin")):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"mensaje": "El horario no cumple la LFT para la semana actual.", "cumplimiento": report},
+        )
+    first = sorted(payload.dias, key=lambda d: d.dia_semana)[0]
     new_shift = Shift(
         id=uuid.uuid4(),
         nombre=payload.nombre,
-        hora_entrada=payload.hora_entrada,
-        hora_salida=payload.hora_salida,
         tolerancia_minutos=payload.tolerancia_minutos,
         retardo_mayor_minutos=payload.retardo_mayor_minutos,
-        dias_laborales=payload.dias_laborales,
+        salida_automatica=payload.salida_automatica,
         is_active=payload.is_active,
-        hora_inicio_comida=payload.hora_inicio_comida,
-        hora_fin_comida=payload.hora_fin_comida,
-        minutos_comida=payload.minutos_comida if payload.minutos_comida is not None else 60,
-        comida_descontable=True if payload.comida_descontable is None else payload.comida_descontable,
-        salida_automatica=payload.salida_automatica or False,
-        hora_inicio_picnic=payload.hora_inicio_picnic,
-        hora_fin_picnic=payload.hora_fin_picnic,
-        minutos_picnic=payload.minutos_picnic if payload.minutos_picnic is not None else 10,
-        picnic_descontable=payload.picnic_descontable or False,
-        pausas_adicionales=[p.model_dump() for p in (payload.pausas_adicionales or [])],
+        hora_entrada=first.hora_entrada,
+        hora_salida=first.hora_salida,
+        dias_laborales=[],
     )
     db.add(new_shift)
+    rows = [ShiftDaySchedule(id=uuid.uuid4(), shift_id=new_shift.id, **d.model_dump()) for d in payload.dias]
+    db.add_all(rows)
+    sync_shift_summary(new_shift, rows)
     await db.commit()
     await db.refresh(new_shift)
-    return new_shift
+    return await _shift_response(db, new_shift)
 
 
 @router.put("/{shift_id}", response_model=ShiftResponse)
@@ -88,22 +100,15 @@ async def update_shift(
     db: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
 ):
-    """Actualiza la configuración de un turno laboral existente."""
-    stmt = select(Shift).where(Shift.id == shift_id)
-    res = await db.execute(stmt)
-    shift = res.scalar_one_or_none()
+    """Actualiza las reglas del turno (el horario se edita en PUT /shifts/{id}/days)."""
+    shift = await db.get(Shift, shift_id)
     if not shift:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Turno no encontrado")
-
-    update_data = payload.model_dump(exclude_unset=True)
-    for field, val in update_data.items():
-        if field == "pausas_adicionales" and val is not None:
-            val = [p.model_dump() if hasattr(p, "model_dump") else p for p in val]
+    for field, val in payload.model_dump(exclude_unset=True).items():
         setattr(shift, field, val)
-
     await db.commit()
     await db.refresh(shift)
-    return shift
+    return await _shift_response(db, shift)
 
 
 @router.delete("/{shift_id}", status_code=status.HTTP_200_OK)

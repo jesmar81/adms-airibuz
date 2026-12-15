@@ -1,7 +1,6 @@
-import { apiClient, getAuthToken, triggerFileDownload } from './client';
+import { apiClient } from './client';
 import type {
   PayrollPeriod,
-  PayrollPeriodCreate,
   PayrollPeriodDetail,
 } from '@/types';
 
@@ -9,11 +8,10 @@ export async function getPayrollPeriods(): Promise<PayrollPeriod[]> {
   return await apiClient<PayrollPeriod[]>('/payroll-periods');
 }
 
-export async function createPayrollPeriod(payload: PayrollPeriodCreate): Promise<PayrollPeriod> {
-  return await apiClient<PayrollPeriod>('/payroll-periods', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
+/** Crea el periodo semanal que contiene `fecha` (YYYY-MM-DD), alineado al día de inicio configurado. */
+export async function createWeeklyPeriod(fecha?: string): Promise<PayrollPeriod> {
+  const q = fecha ? `?fecha=${encodeURIComponent(fecha)}` : '';
+  return await apiClient<PayrollPeriod>(`/payroll-periods/semana${q}`, { method: 'POST' });
 }
 
 export async function getPayrollPeriodDetail(periodId: string): Promise<PayrollPeriodDetail> {
@@ -38,53 +36,3 @@ export async function deletePayrollPeriod(periodId: string): Promise<{ success: 
     method: 'DELETE',
   });
 }
-
-/**
- * Descarga archivos de layout con autenticación JWT incluida.
- */
-async function downloadFileWithAuth(endpoint: string, defaultFilename: string): Promise<void> {
-  const token = getAuthToken();
-  const headers = new Headers();
-  if (token) {
-    headers.set('Authorization', `Bearer ${token}`);
-  }
-
-  const res = await fetch(`/api/v1${endpoint}`, { credentials: 'omit', headers });
-  if (!res.ok) {
-    throw new Error(`Error ${res.status}: ${res.statusText}`);
-  }
-
-  // Obtener nombre del archivo desde header Content-Disposition si está disponible
-  let filename = defaultFilename;
-  const disposition = res.headers.get('content-disposition');
-  if (disposition && disposition.includes('filename=')) {
-    const match = disposition.match(/filename="?([^"]+)"?/);
-    if (match && match[1]) {
-      filename = match[1];
-    }
-  }
-
-  const blob = await res.blob();
-  triggerFileDownload(blob, filename);
-}
-
-export async function downloadContpaqiLayout(periodId: string): Promise<void> {
-  await downloadFileWithAuth(`/payroll-periods/${periodId}/export/contpaqi`, 'CONTPAQi_incidencias.txt');
-}
-
-export async function downloadAspelNoiLayout(periodId: string): Promise<void> {
-  await downloadFileWithAuth(`/payroll-periods/${periodId}/export/noi`, 'Aspel_NOI_movimientos.txt');
-}
-
-export async function downloadPrenominaExcel(periodId: string): Promise<void> {
-  await downloadFileWithAuth(`/payroll-periods/${periodId}/export/excel`, 'PreNomina_consolidada.csv');
-}
-
-export async function downloadEmployeeAttendancePdf(periodId: string, pin: string): Promise<void> {
-  await downloadFileWithAuth(`/payroll-periods/${periodId}/employee/${pin}/pdf`, `Tarjeta_Asistencia_${pin}.pdf`);
-}
-
-export async function downloadPayrollPeriodBatchPdf(periodId: string): Promise<void> {
-  await downloadFileWithAuth(`/payroll-periods/${periodId}/export/pdf`, 'Expediente_Firmas_Lote.pdf');
-}
-

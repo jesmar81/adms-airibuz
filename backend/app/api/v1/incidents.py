@@ -109,10 +109,7 @@ async def list_incidents(
     for inc in records:
         emp_name = None
         if inc.user:
-            if inc.user.nombres:
-                emp_name = f"{inc.user.nombres} {inc.user.apellido_paterno or ''} {inc.user.apellido_materno or ''}".strip()
-            else:
-                emp_name = inc.user.nombre_reloj or inc.user.name
+            emp_name = inc.user.nombre_completo
         emp_name = emp_name or f"PIN {inc.employee_pin}"
 
         output.append(
@@ -233,7 +230,7 @@ async def create_incident(
         await calculate_daily_summary_async(target_date=curr, employee_pin=user.pin)
         curr += timedelta(days=1)
 
-    emp_name = f"{user.nombres} {user.apellido_paterno or ''} {user.apellido_materno or ''}".strip() if user.nombres else (user.nombre_reloj or user.name or user.pin)
+    emp_name = user.nombre_completo
 
     return EmployeeIncidentResponse(
         id=incident.id,
@@ -356,10 +353,7 @@ async def update_incident(
 
     emp_name = None
     if incident.user:
-        if incident.user.nombres:
-            emp_name = f"{incident.user.nombres} {incident.user.apellido_paterno or ''} {incident.user.apellido_materno or ''}".strip()
-        else:
-            emp_name = incident.user.nombre_reloj or incident.user.name
+        emp_name = incident.user.nombre_completo
     emp_name = emp_name or f"PIN {incident.employee_pin}"
 
     return EmployeeIncidentResponse(

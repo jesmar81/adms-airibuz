@@ -232,9 +232,7 @@ async def calculate_incident_days_breakdown(
         saldo_disp = ledger_info["saldo_disponible"]
         saldo_restante = saldo_disp - dias_efectivos
 
-    emp_name = f"{user.nombres or ''} {user.apellido_paterno or ''} {user.apellido_materno or ''}".strip()
-    if not emp_name:
-        emp_name = user.nombre_reloj or user.name or f"PIN {user.pin}"
+    emp_name = user.nombre_completo
 
     return {
         "biometric_user_id": user.id,
@@ -422,9 +420,7 @@ async def get_employee_vacation_ledger(
             "created_at": v.created_at.isoformat() if v.created_at else None,
         })
 
-    emp_name = f"{user.nombres or ''} {user.apellido_paterno or ''} {user.apellido_materno or ''}".strip()
-    if not emp_name:
-        emp_name = user.nombre_reloj or user.name or f"PIN {user.pin}"
+    emp_name = user.nombre_completo
 
     return EmployeeVacationLedgerResponse(
         biometric_user_id=user.id,
@@ -516,9 +512,7 @@ async def get_all_employees_vacation_summary(
         turno_nom = shift.nombre if shift else "Turno Estándar (Lun-Vie)"
         dias_semana = shift.dias_laborales if shift and shift.dias_laborales else [1, 2, 3, 4, 5]
 
-        emp_name = f"{user.nombres or ''} {user.apellido_paterno or ''} {user.apellido_materno or ''}".strip()
-        if not emp_name:
-            emp_name = user.nombre_reloj or user.name or f"PIN {user.pin}"
+        emp_name = user.nombre_completo
 
         summary_list.append(
             EmployeeVacationSummaryItem(

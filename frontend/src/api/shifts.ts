@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { Shift, UserShiftAssignment } from '@/types';
+import type { Shift, ShiftCreate, ShiftUpdate, UserShiftAssignment } from '@/types';
 
 export async function getShifts(): Promise<Shift[]> {
   try {
@@ -9,14 +9,14 @@ export async function getShifts(): Promise<Shift[]> {
   }
 }
 
-export async function createShift(data: Omit<Shift, 'id' | 'assigned_employees_count'>): Promise<Shift> {
+export async function createShift(data: ShiftCreate): Promise<Shift> {
   return await apiClient<Shift>('/shifts', {
     method: 'POST',
     body: JSON.stringify(data),
   });
 }
 
-export async function updateShift(shiftId: string, data: Partial<Shift>): Promise<Shift> {
+export async function updateShift(shiftId: string, data: ShiftUpdate): Promise<Shift> {
   return await apiClient<Shift>(`/shifts/${shiftId}`, {
     method: 'PUT',
     body: JSON.stringify(data),

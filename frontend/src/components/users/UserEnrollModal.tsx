@@ -1,10 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { Fingerprint, CheckCircle2, Loader2, AlertCircle, Sparkles, Plus, Check, RotateCcw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, Clock, Fingerprint, Loader2, RotateCcw, ShieldCheck, Wifi, WifiOff } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { FingerprintVisualizer, FINGERS } from './FingerprintVisualizer';
-import { enrollFingerprint, getUsers } from '@/api/users';
+import {
+  enrollFingerprint,
+  getEnrollStatus,
+  getFingerprintsByDevice,
+  type DeviceFingerprints,
+  type EnrollStage,
+  type EnrollStatus,
+} from '@/api/users';
 import type { BiometricUser, Device } from '@/types';
 
 interface UserEnrollModalProps {
@@ -12,372 +18,347 @@ interface UserEnrollModalProps {
   devices: Device[];
   open: boolean;
   onClose: () => void;
+  /** Se llama al CERRAR si se guardó al menos una huella (para refrescar la lista). */
   onEnrollSuccess?: () => void;
 }
 
-export const UserEnrollModal: React.FC<UserEnrollModalProps> = ({
-  user,
-  devices,
-  open,
-  onClose,
-  onEnrollSuccess,
-}) => {
+/** Un dedo dentro de la sesión de enrolamiento. */
+interface Step {
+  fid: number;
+  status: EnrollStatus | null;
+  error: string | null;
+}
+
+const PREFERRED = [6, 1, 5, 0, 7, 2, 8, 3, 9, 4];
+const FINAL: EnrollStage[] = ['aceptada', 'verificada', 'rechazada', 'sin_respuesta'];
+const OK: EnrollStage[] = ['aceptada', 'verificada', 'aceptada_sin_plantilla'];
+const fingerName = (fid: number) => FINGERS.find(f => f.fid === fid)?.name ?? `Dedo ${fid}`;
+
+const STAGE_UI: Record<EnrollStage, { label: string; cls: string }> = {
+  en_cola: { label: 'En cola', cls: 'text-muted-foreground border-border' },
+  en_reloj: { label: 'Pon el dedo 3 veces', cls: 'text-sky-300 border-sky-500/40 bg-sky-500/10' },
+  aceptada_sin_plantilla: { label: 'Aceptada, subiendo…', cls: 'text-emerald-300 border-emerald-500/30' },
+  aceptada: { label: 'Guardada', cls: 'text-emerald-300 border-emerald-500/40 bg-emerald-500/10' },
+  verificada: { label: 'Comprobada al checar', cls: 'text-emerald-200 border-emerald-400/60 bg-emerald-500/20' },
+  rechazada: { label: 'Rechazada', cls: 'text-rose-300 border-rose-500/40 bg-rose-500/10' },
+  sin_respuesta: { label: 'Sin respuesta', cls: 'text-amber-300 border-amber-500/40 bg-amber-500/10' },
+};
+
+function elapsed(fromIso: string | null | undefined, now: number): string {
+  if (!fromIso) return '';
+  const s = Math.max(0, Math.floor((now - new Date(fromIso).getTime()) / 1000));
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min`;
+}
+
+export const UserEnrollModal: React.FC<UserEnrollModalProps> = ({ user, devices, open, onClose, onEnrollSuccess }) => {
+  const [deviceId, setDeviceId] = useState('');
   const [selectedFids, setSelectedFids] = useState<number[]>([]);
-  const [localEnrolledFids, setLocalEnrolledFids] = useState<number[]>([]);
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
-  const [enrollStep, setEnrollStep] = useState<'idle' | 'waiting_finger' | 'completed' | 'error'>('idle');
-  const [statusMessage, setStatusMessage] = useState('');
-  const [justEnrolledFids, setJustEnrolledFids] = useState<number[]>([]);
+  const [byDevice, setByDevice] = useState<DeviceFingerprints[]>([]);
+  const [steps, setSteps] = useState<Step[]>([]);
+  const [running, setRunning] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [now, setNow] = useState(Date.now());
+  const savedAny = useRef(false);
+  const stepsRef = useRef<Step[]>([]);
+  const launching = useRef(false);
+  stepsRef.current = steps;
 
-  // Reset y sincronización cada vez que abre el modal o cambia el trabajador
-  useEffect(() => {
-    if (open && user) {
-      const currentEnrolled = user.enrolled_fids || [];
-      setLocalEnrolledFids(currentEnrolled);
-      setEnrollStep('idle');
-      setStatusMessage('');
-      setJustEnrolledFids([]);
+  const pin = user?.pin;
+  const deviceOnline = (id: string) => devices.find(d => d.id === id)?.status === 'online';
 
-      // Preseleccionar el primer dedo disponible (preferencia índice derecho FID 6 o pulgar FID 5)
-      const preferredOrder = [6, 1, 5, 0, 7, 2, 8, 3, 9, 4];
-      const nextAvailable = preferredOrder.find(f => !currentEnrolled.includes(f));
-      if (nextAvailable !== undefined) {
-        setSelectedFids([nextAvailable]);
-      } else {
-        setSelectedFids([6]);
-      }
-
-      if (devices.length > 0) {
-        setSelectedDeviceId(user.device_id || devices[0].id);
-      }
+  const refreshFingerprints = useCallback(async () => {
+    if (!pin) return;
+    try {
+      setByDevice(await getFingerprintsByDevice(pin));
+    } catch {
+      /* se reintenta en el siguiente ciclo */
     }
-  }, [open, user, devices]);
+  }, [pin]);
 
-  const handleToggleFid = (fid: number) => {
-    if (enrollStep === 'waiting_finger') return;
-
-    setSelectedFids(prev => {
-      if (prev.includes(fid)) {
-        return prev.filter(f => f !== fid);
-      } else {
-        return [...prev, fid];
-      }
-    });
-  };
-
-  const handleSelectAllIndices = () => {
-    setSelectedFids([1, 6]);
-  };
-
-  const handleSelectAllPulgares = () => {
-    setSelectedFids([0, 5]);
-  };
-
-  const handleClearSelection = () => {
-    setSelectedFids([]);
-  };
-
-  // Polling activo mientras está esperando la captura de la huella en el reloj
+  // Inicializar SOLO al abrir o al cambiar de trabajador. (Antes dependía de la lista de relojes y de
+  // trabajadores, que la página recarga con cada evento del reloj: eso reiniciaba reloj y dedos.)
   useEffect(() => {
-    if (!open || !user || enrollStep !== 'waiting_finger') return;
+    if (!open || !pin) return;
+    const online = devices.filter(d => d.status === 'online');
+    const own = devices.find(d => d.id === user?.device_id);
+    setDeviceId((own && own.status === 'online' ? own : online[0] ?? own ?? devices[0])?.id ?? '');
+    setSteps([]);
+    setRunning(false);
+    setNotice(null);
+    savedAny.current = false;
+    refreshFingerprints();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, pin]);
 
-    const interval = setInterval(async () => {
+  const enrolledHere = useMemo(() => byDevice.find(d => d.device_id === deviceId)?.fids ?? [], [byDevice, deviceId]);
+  const enrolledElsewhere = useMemo(
+    () => byDevice.filter(d => d.device_id !== deviceId && d.fids.length > 0),
+    [byDevice, deviceId],
+  );
+
+  // Al cambiar de reloj (sin sesión en curso) se proponen los dedos que faltan en ESE reloj.
+  useEffect(() => {
+    if (!open || running) return;
+    const next = PREFERRED.find(f => !enrolledHere.includes(f));
+    setSelectedFids(next !== undefined ? [next] : []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deviceId, open, byDevice.length]);
+
+  // Reloj de pantalla para los contadores.
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [open]);
+
+  const startStep = useCallback(
+    async (index: number) => {
+      if (!pin || launching.current) return;
+      launching.current = true;
+      const fid = stepsRef.current[index]?.fid;
       try {
-        const res = await getUsers({ search: user.pin });
-        const matched = res.items.find(u => u.pin === user.pin);
-        if (matched && matched.enrolled_fids) {
-          const dbFids = matched.enrolled_fids;
-          setLocalEnrolledFids(dbFids);
-          // Dedos recién detectados en la BD
-          const newlyFound = selectedFids.filter(fid => dbFids.includes(fid));
-          if (newlyFound.length > 0) {
-            setJustEnrolledFids(newlyFound);
-            onEnrollSuccess?.();
-            if (newlyFound.length >= selectedFids.length) {
-              setEnrollStep('completed');
-              setStatusMessage(
-                `¡Huella(s) transmitida(s) por el reloj y guardada(s) con éxito en la base de datos! (${dbFids.length} dedos registrados en total).`
-              );
-            } else {
-              setStatusMessage(
-                `¡${newlyFound.length} de ${selectedFids.length} dedos guardados en BD! Coloque el siguiente dedo en el sensor óptico del reloj...`
-              );
-            }
-          }
-        }
-      } catch {
-        // Silencioso en caso de error transitorio de red
+        const st = await enrollFingerprint(pin, deviceId, fid);
+        if (st.alta_en_reloj) setNotice('El trabajador no existía en este reloj: se dio de alta con sus datos antes de enrolar.');
+        setSteps(prev => prev.map((s, i) => (i === index ? { ...s, status: st, error: null } : s)));
+      } catch (err: any) {
+        const msg = err?.data?.detail || err.message || 'No se pudo enviar la orden al reloj.';
+        setSteps(prev => prev.map((s, i) => (i === index ? { ...s, error: String(msg) } : s)));
+        setRunning(false);
+      } finally {
+        launching.current = false;
       }
-    }, 2500);
+    },
+    [pin, deviceId],
+  );
 
-    return () => clearInterval(interval);
-  }, [open, user, enrollStep, selectedFids, onEnrollSuccess]);
-
-  const checkDbNow = async () => {
-    if (!user) return;
-    try {
-      const res = await getUsers({ search: user.pin });
-      const matched = res.items.find(u => u.pin === user.pin);
-      if (matched && matched.enrolled_fids) {
-        setLocalEnrolledFids(matched.enrolled_fids);
-        onEnrollSuccess?.();
-      }
-    } catch {}
-  };
-
-  const handleStartEnrollment = async () => {
-    if (!user || selectedFids.length === 0) return;
-    const targetDevId = selectedDeviceId || user.device_id || devices[0]?.id;
-    if (!targetDevId) {
-      alert('Seleccione una terminal receptora para enrolar');
-      return;
-    }
-
-    setEnrollStep('waiting_finger');
-    setStatusMessage(`Encolando directivas ENROLL_FP para ${selectedFids.length} dedo(s) hacia el reloj SilkFP-100TA...`);
-
-    try {
-      // Despachar comando ENROLL_FP hacia la terminal por cada dedo seleccionado
-      for (const fid of selectedFids) {
-        await enrollFingerprint(user.pin, targetDevId, fid);
-      }
-
-      setStatusMessage(
-        selectedFids.length === 1
-          ? `Comando despachado. Coloque el dedo seleccionado en el sensor óptico del reloj (3 veces). Esperando captura...`
-          : `Comandos despachados para ${selectedFids.length} dedos. Coloque el primer dedo en el sensor del reloj (3 veces)...`
+  // Seguimiento en vivo (cada 2 s): actualiza cada orden abierta y, cuando el dedo actual termina,
+  // envía el siguiente. Un solo dedo a la vez por reloj.
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setInterval(async () => {
+      const open_ = stepsRef.current.filter(
+        s => s.status && !['verificada', 'rechazada', 'sin_respuesta'].includes(s.status.etapa),
       );
-      // Notificar al componente padre para que sepa que la orden fue encolada
-      onEnrollSuccess?.();
-    } catch (err: any) {
-      setEnrollStep('error');
-      setStatusMessage(err.message || 'Error al despachar la directiva de enrolamiento a la terminal.');
-    }
+      const fresh = await Promise.all(
+        open_.map(s => getEnrollStatus(s.status!.command_id).catch(() => s.status!)),
+      );
+      if (fresh.length) {
+        const byId = new Map(fresh.map(f => [f.command_id, f]));
+        setSteps(prev => prev.map(s => (s.status && byId.has(s.status.command_id) ? { ...s, status: byId.get(s.status.command_id)! } : s)));
+        if (fresh.some(f => OK.includes(f.etapa))) {
+          savedAny.current = true;
+          refreshFingerprints();
+        }
+      }
+      if (!running || launching.current) return;
+      const merged = stepsRef.current.map(s => (s.status && fresh.find(f => f.command_id === s.status!.command_id)) ? { ...s, status: fresh.find(f => f.command_id === s.status!.command_id)! } : s);
+      const inProgress = merged.some(s => s.status && !FINAL.includes(s.status.etapa) && s.status.etapa !== 'aceptada_sin_plantilla');
+      const nextIdx = merged.findIndex(s => !s.status && !s.error);
+      if (!inProgress && nextIdx >= 0) startStep(nextIdx);
+      else if (!inProgress && nextIdx < 0) setRunning(false);
+    }, 2000);
+    return () => window.clearInterval(t);
+  }, [open, running, startStep, refreshFingerprints]);
+
+  const handleStart = () => {
+    if (!deviceId || selectedFids.length === 0) return;
+    const list: Step[] = selectedFids.map(fid => ({ fid, status: null, error: null }));
+    stepsRef.current = list;
+    setSteps(list);
+    setNotice(null);
+    setRunning(true);
+    startStep(0);
   };
 
-  const handleEnrollMore = () => {
-    setEnrollStep('idle');
-    setStatusMessage('');
-    setJustEnrolledFids([]);
-    // Preseleccionar el siguiente dedo disponible
-    const preferredOrder = [6, 1, 5, 0, 7, 2, 8, 3, 9, 4];
-    const nextAvailable = preferredOrder.find(f => !localEnrolledFids.includes(f));
-    if (nextAvailable !== undefined) {
-      setSelectedFids([nextAvailable]);
-    } else {
-      setSelectedFids([]);
-    }
+  const handleRetry = (index: number) => {
+    const list = steps.map((s, i) => (i === index ? { ...s, status: null, error: null } : s));
+    stepsRef.current = list;
+    setSteps(list);
+    setRunning(true);
+    startStep(index);
+  };
+
+  const handleClose = () => {
+    if (savedAny.current) onEnrollSuccess?.();
+    onClose();
+  };
+
+  const toggleFid = (fid: number) => {
+    if (running) return;
+    setSelectedFids(prev => (prev.includes(fid) ? prev.filter(f => f !== fid) : [...prev, fid]));
   };
 
   if (!open || !user) return null;
-
-  const selectedFingerNames = selectedFids
-    .map(fid => FINGERS.find(f => f.fid === fid)?.name)
-    .filter(Boolean);
+  const dev = devices.find(d => d.id === deviceId);
+  const busy = running || steps.some(s => s.status && !FINAL.includes(s.status.etapa) && s.status.etapa !== 'aceptada_sin_plantilla');
 
   return (
-    <Dialog open={open} onOpenChange={isOpen => !isOpen && onClose()}>
+    <Dialog open={open} onOpenChange={o => !o && handleClose()}>
       <DialogContent className="max-w-2xl max-h-[92vh] overflow-y-auto">
         <DialogHeader>
-          <div className="flex items-center space-x-2">
-            <Fingerprint className="h-5 w-5 text-primary" />
-            <DialogTitle>Enrolamiento Biométrico Multidedo (SilkID)</DialogTitle>
-          </div>
+          <DialogTitle className="flex items-center gap-2">
+            <Fingerprint className="h-5 w-5 text-primary" /> Enrolar huellas
+          </DialogTitle>
           <DialogDescription>
-            Colaborador: <strong className="text-foreground">{user.nombres ? `${user.nombres} ${user.apellido_paterno || ''}`.trim() : user.name}</strong> (PIN: {user.pin})
-            {' — '}
-            <span className="text-emerald-400 font-semibold">{localEnrolledFids.length} de 10 dedos enrolados</span>
+            {user.nombres ? `${user.nombres} ${user.apellido_paterno || ''}`.trim() : user.name} (PIN {user.pin}) —{' '}
+            <span className="text-emerald-400 font-semibold">{enrolledHere.length} dedo(s) en este reloj</span>
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-4">
-          {/* Target Terminal Selector */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 rounded-lg bg-muted/40 p-3 border border-border/70">
-            <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Terminal SilkFP-100TA Receptora
-            </span>
-            <select
-              value={selectedDeviceId}
-              onChange={e => setSelectedDeviceId(e.target.value)}
-              className="h-8 rounded-md border border-input bg-card px-2 text-xs font-medium text-foreground cursor-pointer focus:outline-none focus:ring-1 focus:ring-primary"
-            >
-              {devices.map(dev => (
-                <option key={dev.id} value={dev.id}>
-                  {dev.alias} ({dev.ip_address || dev.sn})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Quick Selection Shortcuts */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
-            <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider block">
-              1. Selecciona los dedos a enrolar (Puedes marcar uno o varios a la vez):
-            </label>
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleSelectAllIndices}
-                className="h-6 px-2 text-[10px] font-medium"
-                title="Seleccionar Índice Izquierdo (FID 1) e Índice Derecho (FID 6)"
+          {/* Reloj */}
+          <div className="rounded-lg bg-muted/40 p-3 border border-border/70 space-y-1.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Reloj donde se enrola</span>
+              <select
+                value={deviceId}
+                disabled={busy}
+                onChange={e => setDeviceId(e.target.value)}
+                className="h-8 rounded-md border border-input bg-card px-2 text-xs font-medium text-foreground"
               >
-                Ambos Índices
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleSelectAllPulgares}
-                className="h-6 px-2 text-[10px] font-medium"
-                title="Seleccionar Pulgar Izquierdo (FID 0) y Pulgar Derecho (FID 5)"
-              >
-                Ambos Pulgares
-              </Button>
-              {selectedFids.length > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={handleClearSelection}
-                  className="h-6 px-2 text-[10px] text-muted-foreground hover:text-foreground"
-                >
-                  Deseleccionar
-                </Button>
-              )}
+                {devices.map(d => (
+                  <option key={d.id} value={d.id}>
+                    {d.status === 'online' ? '● ' : '○ '}
+                    {d.alias} ({d.ip_address || d.sn}) {d.status === 'online' ? '' : '— fuera de línea'}
+                  </option>
+                ))}
+              </select>
             </div>
-          </div>
-
-          {/* Fingerprint Visualizer Hand Map */}
-          <FingerprintVisualizer
-            enrolledFids={localEnrolledFids}
-            selectedFids={selectedFids}
-            onToggleFid={handleToggleFid}
-            readOnly={enrollStep === 'waiting_finger'}
-          />
-
-          {/* Selected Fingers Summary */}
-          <div className="rounded-lg bg-card/60 p-2.5 border border-border/70 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 text-xs">
-            <div>
-              <span className="text-muted-foreground">Dedos listos para enrolar: </span>
-              {selectedFids.length === 0 ? (
-                <span className="text-amber-400 italic">Ningún dedo seleccionado. Haz clic sobre los dedos en el diagrama.</span>
-              ) : (
-                <strong className="text-primary font-semibold">
-                  {selectedFingerNames.join(' + ')} ({selectedFids.length})
-                </strong>
-              )}
-            </div>
-            {selectedFids.length > 0 && (
-              <Badge variant="outline" className="text-[10px] font-mono">
-                FIDs: {selectedFids.join(', ')}
-              </Badge>
+            {dev && (
+              <p className={`text-[11px] flex items-center gap-1 ${deviceOnline(deviceId) ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {deviceOnline(deviceId) ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+                {deviceOnline(deviceId)
+                  ? 'En línea. El reloj recoge la orden en su siguiente consulta (cada ~20 s).'
+                  : 'Fuera de línea: la orden se quedará en cola hasta que el reloj se conecte.'}
+              </p>
+            )}
+            {enrolledElsewhere.length > 0 && (
+              <p className="text-[11px] text-muted-foreground">
+                En otros relojes:{' '}
+                {enrolledElsewhere
+                  .map(d => `${devices.find(x => x.id === d.device_id)?.alias ?? 'reloj'}: ${d.fids.map(f => fingerName(f)).join(', ')}`)
+                  .join(' · ')}
+              </p>
             )}
           </div>
 
-          {/* Active Enrollment Progress State */}
-          {enrollStep !== 'idle' && (
-            <div className="rounded-xl border border-border/80 bg-card p-4 space-y-3">
-              <div className="flex items-center space-x-3">
-                {enrollStep === 'waiting_finger' && (
-                  <div className="relative flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-primary">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  </div>
+          {/* Dedos */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Dedos a enrolar</span>
+              <div className="flex gap-1.5">
+                <Button type="button" variant="outline" size="sm" disabled={busy} className="h-6 px-2 text-[10px]" onClick={() => setSelectedFids([6, 1])}>
+                  Ambos índices
+                </Button>
+                <Button type="button" variant="outline" size="sm" disabled={busy} className="h-6 px-2 text-[10px]" onClick={() => setSelectedFids([5, 0])}>
+                  Ambos pulgares
+                </Button>
+                {selectedFids.length > 0 && (
+                  <Button type="button" variant="ghost" size="sm" disabled={busy} className="h-6 px-2 text-[10px]" onClick={() => setSelectedFids([])}>
+                    Quitar selección
+                  </Button>
                 )}
-                {enrollStep === 'completed' && (
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-400">
-                    <CheckCircle2 className="h-5 w-5" />
-                  </div>
-                )}
-                {enrollStep === 'error' && (
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-500/10 text-rose-400">
-                    <AlertCircle className="h-5 w-5" />
-                  </div>
-                )}
-
-                <div className="flex-1">
-                  <div className="text-xs font-semibold text-foreground">
-                    {enrollStep === 'waiting_finger' && 'Despachando directiva de enrolamiento al reloj...'}
-                    {enrollStep === 'completed' && '¡Directiva Despachada Exitosamente!'}
-                    {enrollStep === 'error' && 'Error al Despachar Enrolamiento'}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground font-mono mt-0.5">
-                    {statusMessage}
-                  </div>
-                </div>
               </div>
-
-              {enrollStep === 'completed' && (
-                <div className="rounded-lg bg-emerald-500/10 p-2.5 text-xs text-emerald-400 border border-emerald-500/20 flex items-start gap-2">
-                  <Sparkles className="h-4 w-4 shrink-0 mt-0.5" />
-                  <div>
-                    La orden de enrolamiento quedó encolada en el reloj SilkFP-100TA. El colaborador debe poner su dedo <strong>3 veces</strong> en el sensor. 
-                    Puedes hacer clic en <strong>"Enrolar Más Dedos"</strong> para agregar otros dedos adicionales para este mismo trabajador.
-                  </div>
-                </div>
+            </div>
+            <FingerprintVisualizer enrolledFids={enrolledHere} selectedFids={selectedFids} onToggleFid={toggleFid} readOnly={busy} />
+            <div className="rounded-lg bg-card/60 p-2.5 border border-border/70 text-xs">
+              {selectedFids.length === 0 ? (
+                <span className="text-amber-400">Haz clic en los dedos del diagrama para elegir cuáles enrolar.</span>
+              ) : (
+                <span>
+                  Se enrolarán <strong className="text-primary">{selectedFids.length}</strong>, uno por uno y en este orden:{' '}
+                  {selectedFids.map((f, i) => (
+                    <span key={f}>
+                      {i > 0 && ' → '}
+                      <strong>{fingerName(f)}</strong>
+                      {enrolledHere.includes(f) && <span className="text-amber-400"> (ya existe: se reemplaza)</span>}
+                    </span>
+                  ))}
+                </span>
               )}
             </div>
+          </div>
+
+          {/* Progreso en vivo */}
+          {steps.length > 0 && (
+            <div className="rounded-xl border border-border/80 bg-card p-3 space-y-2">
+              <div className="text-xs font-semibold flex items-center gap-1.5">
+                <Clock className="h-3.5 w-3.5 text-primary" /> Progreso en vivo
+              </div>
+              {steps.map((s, i) => {
+                const st = s.status;
+                const ui = st ? STAGE_UI[st.etapa] : null;
+                return (
+                  <div key={s.fid} className="rounded-lg border border-border/70 p-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold flex items-center gap-1.5">
+                        {st && (st.etapa === 'en_reloj' || st.etapa === 'en_cola' || st.etapa === 'aceptada_sin_plantilla') && (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
+                        )}
+                        {st && (st.etapa === 'aceptada' || st.etapa === 'verificada') && <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />}
+                        {(s.error || (st && (st.etapa === 'rechazada' || st.etapa === 'sin_respuesta'))) && (
+                          <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
+                        )}
+                        {i + 1}. {fingerName(s.fid)}
+                      </span>
+                      {ui ? (
+                        <span className={`text-[10px] font-semibold rounded border px-1.5 py-0.5 ${ui.cls}`}>{ui.label}</span>
+                      ) : (
+                        <span className="text-[10px] text-muted-foreground">{s.error ? 'Error' : 'Esperando turno'}</span>
+                      )}
+                    </div>
+                    {s.error && <p className="text-[11px] text-rose-300">{s.error}</p>}
+                    {st && (
+                      <>
+                        <p className="text-[11px] text-muted-foreground">
+                          {st.mensaje}
+                          {st.etapa === 'en_cola' && ` (${elapsed(st.creada_en, now)})`}
+                          {st.etapa === 'en_reloj' && ` (${elapsed(st.enviada_en, now)})`}
+                        </p>
+                        {st.plantilla && (
+                          <p className="text-[11px] text-emerald-300/90">
+                            Plantilla recibida del reloj: {st.plantilla.tamano_bytes.toLocaleString('es-MX')} bytes.
+                          </p>
+                        )}
+                        {st.etapa === 'aceptada' && (
+                          <p className="text-[11px] text-sky-300 flex items-center gap-1">
+                            <ShieldCheck className="h-3 w-3" /> Para comprobarla, pide al trabajador que cheque una vez con ese dedo.
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {(s.error || (st && (st.etapa === 'rechazada' || st.etapa === 'sin_respuesta'))) && !busy && (
+                      <Button type="button" variant="outline" size="sm" className="h-6 px-2 text-[10px] mt-1" onClick={() => handleRetry(i)}>
+                        <RotateCcw className="h-3 w-3 mr-1" /> Reintentar este dedo
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+              <p className="text-[10px] text-muted-foreground">
+                Este reloj no envía un porcentaje de calidad. Solo guarda la huella si las 3 capturas coinciden, y si
+                no, la rechaza. La prueba definitiva es que el trabajador cheque con ella.
+              </p>
+            </div>
           )}
+
+          {notice && <div className="text-xs rounded border border-sky-500/30 bg-sky-500/10 text-sky-300 px-3 py-2">{notice}</div>}
         </div>
 
-        <DialogFooter className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-          {enrollStep === 'completed' ? (
-            <div className="flex items-center justify-between w-full">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleEnrollMore}
-                className="text-xs flex items-center gap-1.5 border-primary/40 text-primary hover:bg-primary/10"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Enrolar Más Dedos
-              </Button>
-              <Button
-                type="button"
-                onClick={onClose}
-                size="sm"
-                className="bg-primary text-primary-foreground"
-              >
-                Finalizar
-              </Button>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between space-x-2 w-full">
-              {enrollStep === 'waiting_finger' ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={checkDbNow}
-                  className="text-xs flex items-center gap-1.5 border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Comprobar Guardado en BD
-                </Button>
-              ) : (
-                <div />
-              )}
-              <div className="flex items-center space-x-2">
-                <Button type="button" onClick={onClose} variant="ghost" size="sm">
-                  Cerrar
-                </Button>
-                <Button
-                  type="button"
-                  onClick={handleStartEnrollment}
-                  disabled={selectedFids.length === 0 || enrollStep === 'waiting_finger'}
-                  size="sm"
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-600/20 flex items-center gap-1.5"
-                >
-                  <Fingerprint className="h-4 w-4" />
-                  {selectedFids.length > 1
-                    ? `Enrolar ${selectedFids.length} Dedos Seleccionados`
-                    : 'Iniciar Enrolamiento'}
-                </Button>
-              </div>
-            </div>
-          )}
+        <DialogFooter className="mt-4">
+          <Button type="button" variant="ghost" size="sm" onClick={handleClose}>
+            {steps.length > 0 && !busy ? 'Terminar' : 'Cerrar'}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleStart}
+            disabled={busy || selectedFids.length === 0 || !deviceId}
+            className="bg-emerald-600 hover:bg-emerald-500 text-white flex items-center gap-1.5"
+          >
+            <Fingerprint className="h-4 w-4" />
+            {busy ? 'Enrolando…' : selectedFids.length > 1 ? `Enrolar ${selectedFids.length} dedos` : 'Enrolar dedo'}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -120,10 +120,3 @@ export const putWeekStart = (dia_inicio_semana: number) =>
 
 export const DIAS = ['', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 
-/** Minutos enteros → "h:mm" (sin redondeos en flotante). */
-export function hm(minutes: number | null | undefined): string {
-  if (minutes === null || minutes === undefined) return '—';
-  const neg = minutes < 0;
-  const m = Math.abs(Math.trunc(minutes));
-  return `${neg ? '-' : ''}${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`;
-}

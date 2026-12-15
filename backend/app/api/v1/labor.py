@@ -3,7 +3,7 @@ Cumplimiento de jornada (LFT reforma DOF 01-05-2026): horarios por día, validac
 proyección 2026-2030, alertas de asignaciones y reporte semanal real.
 """
 import uuid
-from datetime import date, timedelta
+from datetime import date
 from typing import Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -14,7 +14,6 @@ from app.api.deps import get_db, require_permission
 from app.core import labor_law as ll
 from app.models.shift import Shift, UserShift
 from app.models.shift_day_schedule import ShiftDaySchedule
-from app.models.summary import AttendanceSummary
 from app.models.user import BiometricUser
 from app.schemas.auth import UserProfile
 from app.schemas.labor import (
@@ -25,7 +24,7 @@ from app.schemas.labor import (
     WeekStartIn,
 )
 from app.services.app_settings import get_week_start, set_setting
-from app.services.schedule_resolver import shift_to_day_schedules
+from app.services.schedule_resolver import shift_to_day_schedules, sync_shift_summary
 
 router = APIRouter(tags=["Cumplimiento de Jornada (LFT 2026)"])
 
@@ -53,7 +52,6 @@ def _day_breakdown(days: List[ll.DaySchedule]) -> List[dict]:
             "bruto_minutos": d.bruto_minutos,
             "descansos_descontables_minutos": d.descontable_minutos,
             "efectivo_minutos": d.efectivo_minutos,
-            "efectivo_horas": ll.minutes_to_hours(d.efectivo_minutos),
             "jornada_diaria_legal_minutos": ll.DAILY_ORDINARY_MINUTES[d.tipo_jornada],
         }
         for d in sorted(days, key=lambda x: x.dia_semana)
@@ -66,7 +64,6 @@ def _compliance_report(days: List[ll.DaySchedule], week_start_dow: int, today: O
     return {
         "dia_inicio_semana": week_start_dow,
         "efectivo_semanal_minutos": ll.schedule_effective_minutes(days),
-        "efectivo_semanal_horas": ll.minutes_to_hours(ll.schedule_effective_minutes(days)),
         "dias": _day_breakdown(days),
         "semana_actual": current,
         "proyeccion": ll.compliance_projection(days, YEARS, week_start_dow),
@@ -131,28 +128,26 @@ async def put_shift_days(
     current_user: UserProfile = Depends(require_permission("schedules", "update")),
 ):
     """
-    Reemplaza el horario por día del turno. Lista vacía = el turno vuelve a usar su horario general.
+    Reemplaza el horario por día del turno (única fuente del horario, comida y descanso).
     Se rechaza (422) si el horario NO cumple la ley en la semana actual, salvo `forzar` por un admin.
     Los incumplimientos futuros (2027-2030) se devuelven como advertencia para planear con tiempo.
     """
     shift = await _load_shift(db, shift_id)
     week_start_dow = await get_week_start(db)
 
-    if payload.dias:
-        days = _to_day_schedules(payload.dias)
-        report = _compliance_report(days, week_start_dow)
-        if not report["semana_actual"]["cumple"]:
-            if not (payload.forzar and current_user.role in ("admin", "superadmin")):
-                raise HTTPException(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    detail={"mensaje": "El horario no cumple la LFT para la semana actual.", "cumplimiento": report},
-                )
+    if not payload.dias:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Capture al menos un día laboral.")
+    report = _compliance_report(_to_day_schedules(payload.dias), week_start_dow)
+    if not report["semana_actual"]["cumple"] and not (payload.forzar and current_user.role in ("admin", "superadmin")):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"mensaje": "El horario no cumple la LFT para la semana actual.", "cumplimiento": report},
+        )
 
     await db.execute(delete(ShiftDaySchedule).where(ShiftDaySchedule.shift_id == shift_id))
-    for d in payload.dias:
-        db.add(ShiftDaySchedule(id=uuid.uuid4(), shift_id=shift_id, **d.model_dump()))
-    if payload.dias:
-        shift.dias_laborales = sorted(d.dia_semana for d in payload.dias)
+    new_rows = [ShiftDaySchedule(id=uuid.uuid4(), shift_id=shift_id, **d.model_dump()) for d in payload.dias]
+    db.add_all(new_rows)
+    sync_shift_summary(shift, new_rows)
     await db.commit()
 
     rows = await _day_rows(db, shift_id)
@@ -215,7 +210,7 @@ async def assignments_compliance(
         out.append({
             "pin": user.pin,
             "numero_trabajador": user.numero_trabajador,
-            "nombre": user.nombres and f"{user.nombres} {user.apellido_paterno or ''}".strip() or user.name,
+            "nombre": user.nombre_completo,
             "turno_id": str(shift.id),
             "turno": shift.nombre,
             "asignado_desde": us.start_date.isoformat(),
@@ -270,54 +265,3 @@ async def put_payroll_week_start(
     await set_setting(db, "payroll_week_start", payload.dia_inicio_semana, current_user.full_name or current_user.username)
     await db.commit()
     return {"dia_inicio_semana": payload.dia_inicio_semana}
-
-
-# ------------------------------------------------------------------ reporte semanal real
-@router.get("/labor/weekly-report")
-async def weekly_report(
-    fecha: date = Query(..., description="Cualquier fecha de la semana a consultar"),
-    pin: Optional[str] = Query(None),
-    db: AsyncSession = Depends(get_db),
-    _: UserProfile = Depends(require_permission("payroll", "read")),
-):
-    """
-    Jornada REAL de la semana por trabajador contra los topes legales: minutos programados,
-    laborados, extra autorizada (dobles/triples), tiempo excedente NO autorizado y alertas.
-    """
-    week_start_dow = await get_week_start(db)
-    ws = ll.week_start_for(fecha, week_start_dow)
-    lim = ll.limits_for_week(ws)
-    stmt = select(AttendanceSummary).where(AttendanceSummary.fecha >= ws, AttendanceSummary.fecha <= lim.week_end)
-    if pin:
-        stmt = stmt.where(AttendanceSummary.employee_pin == pin)
-    sums = (await db.execute(stmt.order_by(AttendanceSummary.employee_pin, AttendanceSummary.fecha))).scalars().all()
-
-    by_pin: Dict[str, List[AttendanceSummary]] = {}
-    for s in sums:
-        by_pin.setdefault(s.employee_pin, []).append(s)
-
-    empleados = []
-    for p, rows in by_pin.items():
-        programado = sum(r.minutos_programados or 0 for r in rows)
-        laborado = sum((r.laborado_segundos or 0) // 60 for r in rows)
-        dobles = sum(r.minutos_extra_dobles or 0 for r in rows)
-        triples = sum(r.minutos_extra_triples or 0 for r in rows)
-        autorizado = sum(r.minutos_extra_autorizados or 0 for r in rows)
-        excedente = sum(
-            max(0, (r.laborado_segundos or 0) // 60 - (r.minutos_programados or 0) - (r.minutos_extra_autorizados or 0))
-            for r in rows if (r.minutos_programados or 0) > 0
-        )
-        alertas = [a for r in rows for a in (r.alertas_legales or [])]
-        if programado > lim.ordinary_minutes:
-            alertas.append(f"Jornada programada de {programado} min supera el tope semanal de {lim.ordinary_minutes} min.")
-        empleados.append({
-            "pin": p,
-            "programado_minutos": programado,
-            "laborado_minutos": laborado,
-            "extra_autorizada_minutos": autorizado,
-            "extra_dobles_minutos": dobles,
-            "extra_triples_minutos": triples,
-            "excedente_no_autorizado_minutos": excedente,
-            "alertas": alertas,
-        })
-    return {"limites": lim.as_dict(), "empleados": empleados}

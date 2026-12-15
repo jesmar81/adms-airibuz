@@ -1,9 +1,8 @@
 import enum
 import uuid
 from datetime import date, datetime, timezone
-from decimal import Decimal
 from typing import Optional
-from sqlalchemy import String, Integer, Date, DateTime, Numeric, Enum, Text, ForeignKey, UniqueConstraint, Boolean
+from sqlalchemy import String, Integer, Date, DateTime, Enum, Text, ForeignKey, UniqueConstraint, Boolean
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
@@ -35,23 +34,13 @@ class AttendanceSummary(Base):
     )
     entrada: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     salida: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
-    horas_trabajadas: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=False)
-    horas_comida: Mapped[Optional[Decimal]] = mapped_column(Numeric(4, 2), default=Decimal("0.00"), nullable=True)
-    horas_extra: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=True)
-    horas_extra_dobles: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=True)
-    horas_extra_triples: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 2), default=Decimal("0.00"), nullable=True)
     es_festivo: Mapped[Optional[bool]] = mapped_column(Boolean, default=False, nullable=True)
     salida_automatica_aplicada: Mapped[Optional[bool]] = mapped_column(Boolean, default=False, nullable=True)
-    retardo_minutos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-
-    # Snapshots en segundos enteros y cálculo exacto de días pagaderos (AUD-003, AUD-008)
-    retardo_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    salida_anticipada_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    laborado_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    comida_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    duracion_turno_segundos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Todo el tiempo en MINUTOS ENTEROS (sin horas decimales ni redondeos).
+    retardo_minutos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)  # retardo descontado (0 si dentro de tolerancia)
+    minutos_laborados: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    minutos_comida: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     minutos_no_laborados: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
-    dias_pagaderos: Mapped[Decimal] = mapped_column(Numeric(6, 4), default=Decimal("1.0000"), nullable=False)
 
     status: Mapped[SummaryStatus] = mapped_column(
         Enum(SummaryStatus, values_callable=lambda x: [e.value for e in x], name="summary_status_enum"),
@@ -65,8 +54,6 @@ class AttendanceSummary(Base):
     numero_incapacidad_imss: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     con_goce_sueldo: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
 
-    # Valores exactos en minutos enteros para pre-nómina (evitan redondeos de horas decimales)
-    minutos_retardo_descontados: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     minutos_salida_anticipada: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     minutos_extra_autorizados: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     minutos_extra_dobles: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)

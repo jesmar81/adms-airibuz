@@ -6,14 +6,10 @@ from pydantic import BaseModel, ConfigDict
 
 class PayrollPeriodBase(BaseModel):
     nombre: str
-    tipo: str = "quincenal"  # 'semanal', 'quincenal', 'catorcenal', 'mensual'
+    tipo: str = "semanal"
     fecha_inicio: date
     fecha_fin: date
     notas: Optional[str] = None
-
-
-class PayrollPeriodCreate(PayrollPeriodBase):
-    pass
 
 
 class PayrollPeriodResponse(PayrollPeriodBase):
@@ -33,33 +29,30 @@ class PayrollPeriodResponse(PayrollPeriodBase):
 
 
 class PayrollEmployeeConsolidated(BaseModel):
-    user_id: Optional[uuid.UUID] = None
     pin: str
     numero_trabajador: Optional[str] = None
     employee_name: str
     rfc: Optional[str] = None
     curp: Optional[str] = None
     nss_imss: Optional[str] = None
-    salario_diario: Optional[float] = 0.0
-    salario_diario_cotizacion: Optional[float] = 0.0
     dias_trabajados: int = 0
     dias_descanso: int = 0
     dias_festivos: int = 0
     dias_festivos_laborados: int = 0
     faltas: int = 0
-    faltas_injustificadas: int = 0
     faltas_justificadas: int = 0
     incapacidades: int = 0
     vacaciones: int = 0
     permisos: int = 0
     retardos: int = 0
-    retardo_minutos_total: int = 0
-    incidencias: int = 0
-    horas_trabajadas_total: float = 0.0
-    horas_comida_total: float = 0.0
-    horas_extra_dobles_total: float = 0.0
-    horas_extra_triples_total: float = 0.0
-    dias_pagaderos: float = 0.0
+    jornadas_pendientes: int = 0
+    minutos_programados: int = 0
+    minutos_laborados: int = 0
+    minutos_retardo: int = 0
+    minutos_salida_anticipada: int = 0
+    minutos_no_laborados: int = 0
+    minutos_extra_dobles: int = 0
+    minutos_extra_triples: int = 0
 
 
 class PayrollPeriodDetailResponse(BaseModel):

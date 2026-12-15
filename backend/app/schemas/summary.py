@@ -1,6 +1,5 @@
 import uuid
 from datetime import date, datetime
-from decimal import Decimal
 from typing import List, Optional
 from pydantic import BaseModel, ConfigDict
 from app.models.summary import SummaryStatus
@@ -14,11 +13,14 @@ class AttendanceSummaryResponse(BaseModel):
     shift_name: Optional[str] = None
     entrada: Optional[datetime] = None
     salida: Optional[datetime] = None
-    horas_trabajadas: Decimal
-    horas_comida: Optional[Decimal] = Decimal("0.00")
-    horas_extra: Optional[Decimal] = Decimal("0.00")
-    horas_extra_dobles: Optional[Decimal] = Decimal("0.00")
-    horas_extra_triples: Optional[Decimal] = Decimal("0.00")
+    minutos_programados: int = 0
+    minutos_laborados: int = 0
+    minutos_comida: int = 0
+    minutos_salida_anticipada: int = 0
+    minutos_no_laborados: int = 0
+    minutos_extra_autorizados: int = 0
+    minutos_extra_dobles: int = 0
+    minutos_extra_triples: int = 0
     es_festivo: Optional[bool] = False
     salida_automatica_aplicada: Optional[bool] = False
     retardo_minutos: int
