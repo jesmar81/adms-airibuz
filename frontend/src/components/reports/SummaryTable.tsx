@@ -32,7 +32,7 @@ export const SummaryTable: React.FC<SummaryTableProps> = ({ summaries }) => {
       if (item.tipo_incidencia === 'vacaciones') {
         return (
           <Badge className="text-[10px] bg-sky-500/15 text-sky-400 border border-sky-500/30 font-semibold">
-            Vacaciones (Art. 76 LFT)
+            Vacaciones
           </Badge>
         );
       }

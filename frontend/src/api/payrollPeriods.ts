@@ -1,4 +1,4 @@
-import { apiClient } from './client';
+import { apiClient, getAuthToken, triggerFileDownload } from './client';
 import type {
   PayrollPeriod,
   PayrollPeriodCreate,
@@ -26,9 +26,10 @@ export async function closePayrollPeriod(periodId: string): Promise<PayrollPerio
   });
 }
 
-export async function reopenPayrollPeriod(periodId: string): Promise<PayrollPeriod> {
+export async function reopenPayrollPeriod(periodId: string, motivo: string): Promise<PayrollPeriod> {
   return await apiClient<PayrollPeriod>(`/payroll-periods/${periodId}/reopen`, {
     method: 'PUT',
+    body: JSON.stringify({ motivo }),
   });
 }
 
@@ -42,7 +43,7 @@ export async function deletePayrollPeriod(periodId: string): Promise<{ success: 
  * Descarga archivos de layout con autenticación JWT incluida.
  */
 async function downloadFileWithAuth(endpoint: string, defaultFilename: string): Promise<void> {
-  const token = localStorage.getItem('adms_jwt_token');
+  const token = getAuthToken();
   const headers = new Headers();
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
@@ -64,14 +65,7 @@ async function downloadFileWithAuth(endpoint: string, defaultFilename: string): 
   }
 
   const blob = await res.blob();
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  window.URL.revokeObjectURL(url);
-  document.body.removeChild(a);
+  triggerFileDownload(blob, filename);
 }
 
 export async function downloadContpaqiLayout(periodId: string): Promise<void> {

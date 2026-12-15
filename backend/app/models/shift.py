@@ -21,6 +21,7 @@ class Shift(Base, TimestampMixin):
     hora_inicio_comida: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
     hora_fin_comida: Mapped[Optional[time]] = mapped_column(Time, nullable=True)
     minutos_comida: Mapped[int] = mapped_column(Integer, default=60, nullable=True)
+    comida_descontable: Mapped[bool] = mapped_column(Boolean, default=True, server_default='true', nullable=False)
     salida_automatica: Mapped[bool] = mapped_column(Boolean, default=False, nullable=True)
 
     # Horario de descanso / picnic breve (editable)
@@ -35,6 +36,13 @@ class Shift(Base, TimestampMixin):
     user_shifts: Mapped[List["UserShift"]] = relationship(back_populates="shift")
     summaries: Mapped[List["AttendanceSummary"]] = relationship(back_populates="shift")
     break_overrides: Mapped[List["BreakScheduleOverride"]] = relationship(back_populates="shift")
+    break_configs: Mapped[List["ShiftBreakConfig"]] = relationship("ShiftBreakConfig", back_populates="shift")
+    day_schedules: Mapped[List["ShiftDaySchedule"]] = relationship(
+        "ShiftDaySchedule",
+        back_populates="shift",
+        cascade="all, delete-orphan",
+        order_by="ShiftDaySchedule.dia_semana",
+    )
 
 
 class UserShift(Base, TimestampMixin):

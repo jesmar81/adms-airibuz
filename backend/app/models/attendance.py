@@ -13,7 +13,7 @@ class AttendanceLog(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     device_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("devices.id", ondelete="CASCADE"),
+        ForeignKey("devices.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
     )
@@ -35,6 +35,7 @@ class AttendanceLog(Base):
 
     __table_args__ = (
         Index("ix_attendance_pin_punch_time", "pin", "punch_time"),
+        UniqueConstraint("device_id", "pin", "punch_time", name="uq_attendance_device_pin_time"),
     )
 
     device: Mapped[Optional["Device"]] = relationship(back_populates="attendance_logs")

@@ -100,3 +100,49 @@ class BiometricUserResponse(BiometricUserBase):
     motivo_baja_label: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class UserImportRow(BaseModel):
+    pin: str
+    nombre_completo: Optional[str] = None
+    nombres: Optional[str] = None
+    apellido_paterno: Optional[str] = None
+    apellido_materno: Optional[str] = None
+    numero_trabajador: Optional[str] = None
+    fecha_alta: Optional[str] = None
+    turno: Optional[str] = None
+    salario_diario: Optional[Decimal] = None
+    salario_diario_cotizacion: Optional[Decimal] = None
+    curp: Optional[str] = None
+    rfc: Optional[str] = None
+    nss_imss: Optional[str] = None
+    fecha_nacimiento: Optional[str] = None
+    card: Optional[str] = None
+    direccion_calle: Optional[str] = None
+    colonia: Optional[str] = None
+    codigo_postal: Optional[str] = None
+    municipio_alcaldia: Optional[str] = None
+    estado: Optional[str] = None
+    device_id: Optional[uuid.UUID] = None
+
+
+class UserImportRequest(BaseModel):
+    users: List[UserImportRow]
+    default_device_id: Optional[uuid.UUID] = None
+    mode: str = "upsert"  # "upsert" or "create_only"
+
+
+class UserImportResultItem(BaseModel):
+    pin: str
+    name: Optional[str] = None
+    action: str  # "creado", "actualizado", "omitido", "error"
+    success: bool
+    message: str
+
+
+class UserImportResponse(BaseModel):
+    total_procesados: int
+    creados: int
+    actualizados: int
+    errores: int
+    detalles: List[UserImportResultItem]

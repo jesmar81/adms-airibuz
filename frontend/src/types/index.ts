@@ -3,6 +3,7 @@
 // ==========================================
 
 export type DeviceStatus = 'online' | 'offline';
+export type DeviceAuthorizationStatus = 'authorized' | 'pending' | 'blocked';
 
 export interface Device {
   id: string;
@@ -19,6 +20,10 @@ export interface Device {
   txn_count: number;
   last_seen: string | null;
   status: DeviceStatus;
+  authorization_status?: DeviceAuthorizationStatus;
+  blocked_reason?: string | null;
+  authorized_at?: string | null;
+  blocked_at?: string | null;
 }
 
 export type CommandState = 'pending' | 'sent' | 'confirmed' | 'failed';
@@ -123,6 +128,7 @@ export interface Shift {
   hora_inicio_comida?: string | null;
   hora_fin_comida?: string | null;
   minutos_comida?: number | null;
+  comida_descontable?: boolean;
   salida_automatica?: boolean;
   hora_inicio_picnic?: string | null;
   hora_fin_picnic?: string | null;
@@ -263,11 +269,80 @@ export interface DashboardMetrics {
   };
 }
 
+export type AppRole = 'superadmin' | 'admin' | 'rh' | 'supervisor' | 'auditor' | 'consulta' | 'custom' | string;
+
 export interface AuthUser {
   id: string;
   username: string;
   full_name: string;
-  role: 'admin' | 'supervisor' | 'auditor';
+  role: AppRole;
+  is_active?: boolean;
+  is_superadmin?: boolean;
+  can_view_sensitive?: boolean;
+  permissions?: Record<string, string[]>;
+  last_login_at?: string | null;
+}
+
+export interface SystemUser {
+  id: string;
+  username: string;
+  full_name: string;
+  role: AppRole;
+  is_active: boolean;
+  is_superadmin: boolean;
+  can_view_sensitive: boolean;
+  permissions: Record<string, string[]>;
+  last_login_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SystemUserCreate {
+  username: string;
+  password: string;
+  full_name: string;
+  role: AppRole;
+  is_active?: boolean;
+  can_view_sensitive?: boolean;
+  permissions?: Record<string, string[]>;
+}
+
+export interface SystemUserUpdate {
+  full_name?: string;
+  role?: AppRole;
+  password?: string;
+  is_active?: boolean;
+  can_view_sensitive?: boolean;
+  permissions?: Record<string, string[]>;
+}
+
+export interface APIKey {
+  id: string;
+  user_id: string;
+  name: string;
+  key_prefix: string;
+  scopes?: string[] | null;
+  is_active: boolean;
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  created_at: string;
+}
+
+export interface APIKeyCreate {
+  name: string;
+  scopes?: string[];
+  expires_in_days?: number;
+}
+
+export interface APIKeyCreated extends APIKey {
+  plain_key: string;
+}
+
+export interface RoleCatalog {
+  sections: string[];
+  actions: string[];
+  roles: Record<string, Record<string, string[]>>;
+  section_descriptions: Record<string, string>;
 }
 
 export interface LoginResponse {
@@ -349,7 +424,7 @@ export interface AttendanceManualUpdate {
 // ==========================================
 
 export type PayrollPeriodType = 'semanal' | 'quincenal' | 'catorcenal' | 'mensual';
-export type PayrollPeriodStatus = 'abierto' | 'cerrado';
+export type PayrollPeriodStatus = 'abierto' | 'cerrado' | 'enviado';
 
 export interface PayrollPeriod {
   id: string;
@@ -361,6 +436,11 @@ export interface PayrollPeriod {
   cerrado_por?: string | null;
   cerrado_at?: string | null;
   notas?: string | null;
+  version?: number;
+  motivo_reapertura?: string | null;
+  reabierto_por?: string | null;
+  reabierto_at?: string | null;
+  enviado_at?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -445,6 +525,10 @@ export interface EmployeeIncident {
   fecha_inicio: string;
   fecha_fin: string;
   dias_duracion: number;
+  dias_laborales?: number;
+  dias_naturales?: number;
+  dias_descanso?: number;
+  dias_festivos?: number;
   numero_incapacidad_imss?: string | null;
   ramo_seguro?: string | null;
   control_incapacidad?: string | null;
@@ -477,4 +561,186 @@ export interface EmployeeIncidentCreate {
   observaciones?: string | null;
   status?: string;
 }
+
+export interface IncidentDayDetail {
+  fecha: string;
+  dia_semana: number;
+  dia_nombre: string;
+  es_laboral: boolean;
+  es_descanso: boolean;
+  es_festivo: boolean;
+  concepto: 'laboral' | 'descanso' | 'festivo';
+}
+
+export interface IncidentDaysCalculationResponse {
+  biometric_user_id: string;
+  employee_pin: string;
+  employee_name?: string | null;
+  turno_nombre?: string | null;
+  dias_laborales_semana: number[];
+  fecha_inicio: string;
+  fecha_fin: string;
+  dias_totales: number;
+  dias_laborales: number;
+  dias_descanso: number;
+  dias_festivos: number;
+  dias_efectivos: number;
+  saldo_vacaciones_disponible?: number | null;
+  saldo_restante_estimado?: number | null;
+  desglose: IncidentDayDetail[];
+}
+
+// ==========================================
+// Control de Vacaciones Enterprise
+// ==========================================
+
+export interface VacationPeriodLedger {
+  numero_periodo: number;
+  fecha_inicio_periodo: string;
+  fecha_fin_periodo: string;
+  dias_derecho: number;
+  dias_disfrutados: number;
+  dias_saldo: number;
+  estado_periodo: 'vigente' | 'prescrito' | 'agotado';
+}
+
+export interface EmployeeVacationSummaryItem {
+  biometric_user_id: string;
+  employee_pin: string;
+  employee_name: string;
+  numero_trabajador?: string | null;
+  fecha_alta?: string | null;
+  antiguedad_anios: number;
+  antiguedad_meses: number;
+  antiguedad_dias: number;
+  antiguedad_texto: string;
+  dias_totales_derecho: number;
+  dias_disfrutados: number;
+  dias_pendientes: number;
+  saldo_disponible: number;
+  proximo_aniversario?: string | null;
+  dias_hasta_aniversario?: number | null;
+  salario_diario?: number | null;
+  prima_vacacional_estimada?: number | null;
+  turno_nombre?: string | null;
+  dias_laborales_semana: number[];
+  is_active: boolean;
+}
+
+export interface EmployeeVacationLedgerResponse extends EmployeeVacationSummaryItem {
+  periodos: VacationPeriodLedger[];
+  historial_vacaciones: Array<{
+    id: string;
+    fecha_inicio: string;
+    fecha_fin: string;
+    dias_duracion: number;
+    dias_laborales?: number;
+    dias_naturales?: number;
+    dias_descanso?: number;
+    dias_festivos?: number;
+    motivo: string;
+    status: string;
+    registrado_por: string;
+    aprobado_por?: string | null;
+    created_at?: string | null;
+  }>;
+}
+
+export interface CompanyVacationsSummary {
+  total_colaboradores_activos: number;
+  total_dias_disponibles_plantilla: number;
+  total_dias_disfrutados_anio: number;
+  colaboradores_vacaciones_hoy: number;
+  solicitudes_pendientes: number;
+  colaboradores_proximo_aniversario: number;
+}
+
+export interface VacationRequestCreate {
+  biometric_user_id: string;
+  fecha_inicio: string;
+  fecha_fin: string;
+  motivo: string;
+  observaciones?: string | null;
+}
+
+// ==========================================
+// User & Vacation Mass Import Types
+// ==========================================
+
+export interface UserImportRow {
+  pin: string;
+  nombre_completo?: string;
+  nombres?: string;
+  apellido_paterno?: string;
+  apellido_materno?: string;
+  numero_trabajador?: string;
+  fecha_alta?: string;
+  turno?: string;
+  salario_diario?: number;
+  salario_diario_cotizacion?: number;
+  curp?: string;
+  rfc?: string;
+  nss_imss?: string;
+  fecha_nacimiento?: string;
+  card?: string;
+  direccion_calle?: string;
+  colonia?: string;
+  codigo_postal?: string;
+  municipio_alcaldia?: string;
+  estado?: string;
+  device_id?: string;
+}
+
+export interface UserImportRequest {
+  users: UserImportRow[];
+  default_device_id?: string;
+  mode?: 'upsert' | 'create_only';
+}
+
+export interface UserImportResultItem {
+  pin: string;
+  name?: string | null;
+  action: 'creado' | 'actualizado' | 'omitido' | 'error';
+  success: boolean;
+  message: string;
+}
+
+export interface UserImportResponse {
+  total_procesados: number;
+  creados: number;
+  actualizados: number;
+  errores: number;
+  detalles: UserImportResultItem[];
+}
+
+export interface VacationInitialBalanceItem {
+  pin?: string;
+  numero_trabajador?: string;
+  dias_saldo_restante: number;
+  dias_disfrutados_previos?: number;
+  fecha_corte?: string;
+  observaciones?: string;
+}
+
+export interface VacationImportRequest {
+  items: VacationInitialBalanceItem[];
+  fecha_corte_default?: string;
+}
+
+export interface VacationImportResultItem {
+  pin: string;
+  employee_name?: string | null;
+  success: boolean;
+  dias_saldo_asignado?: number | null;
+  dias_disfrutados_historicos?: number | null;
+  mensaje: string;
+}
+
+export interface VacationImportResponse {
+  total_procesados: number;
+  actualizados: number;
+  errores: number;
+  detalles: VacationImportResultItem[];
+}
+
 

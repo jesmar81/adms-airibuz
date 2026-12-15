@@ -12,6 +12,12 @@ class DeviceStatus(str, enum.Enum):
     REBOOTING = "rebooting"
 
 
+class DeviceAuthorizationStatus(str, enum.Enum):
+    AUTHORIZED = "authorized"
+    PENDING = "pending"
+    BLOCKED = "blocked"
+
+
 class Device(Base, TimestampMixin):
     __tablename__ = "devices"
 
@@ -32,6 +38,15 @@ class Device(Base, TimestampMixin):
         default=DeviceStatus.OFFLINE,
         nullable=False,
     )
+    authorization_status: Mapped[str] = mapped_column(
+        String(20),
+        default=DeviceAuthorizationStatus.PENDING.value,
+        nullable=False,
+        index=True,
+    )
+    blocked_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    authorized_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    blocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     users: Mapped[List["BiometricUser"]] = relationship(
         back_populates="device",
@@ -39,7 +54,6 @@ class Device(Base, TimestampMixin):
     )
     attendance_logs: Mapped[List["AttendanceLog"]] = relationship(
         back_populates="device",
-        cascade="all, delete-orphan",
     )
     commands: Mapped[List["DeviceCommand"]] = relationship(
         back_populates="device",

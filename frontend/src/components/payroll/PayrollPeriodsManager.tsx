@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Calendar,
   Lock,
@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { PrenominaPanel } from '@/components/payroll/PrenominaPanel';
 import { Badge } from '@/components/ui/badge';
 import {
   Table,
@@ -111,6 +112,9 @@ export const PayrollPeriodsManager: React.FC = () => {
   const [loadingList, setLoadingList] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [isExporting, setIsExporting] = useState<string | null>(null);
+  const [isClosing, setIsClosing] = useState(false);
+  const [panelKey, setPanelKey] = useState(0);
+  const notify = useCallback((text: string, type: 'success' | 'error') => setNotification({ text, type }), []);
   const [notification, setNotification] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   // Filtros de navegación compacta
@@ -244,7 +248,8 @@ export const PayrollPeriodsManager: React.FC = () => {
   const filteredCatalogPeriods = useMemo(() => {
     const q = catalogSearch.toLowerCase().trim();
     return periods.filter(p => {
-      if (catalogStatusFilter !== 'all' && p.status !== catalogStatusFilter) return false;
+      if (catalogStatusFilter === 'abierto' && p.status !== 'abierto') return false;
+      if (catalogStatusFilter === 'cerrado' && p.status === 'abierto') return false;
       if (q) {
         const matchName = p.nombre.toLowerCase().includes(q);
         const matchDates = p.fecha_inicio.includes(q) || p.fecha_fin.includes(q);
@@ -292,21 +297,34 @@ export const PayrollPeriodsManager: React.FC = () => {
   };
 
   const handleClosePeriod = async (id: string) => {
-    if (!window.confirm('¿Desea cerrar y bloquear este periodo de nómina para auditoría?')) return;
+    if (!window.confirm('¿Cerrar la semana? Se recalcula, se congela una versión inmutable, se sella y se envía al sistema de nómina.')) return;
+    setIsClosing(true);
     try {
       await closePayrollPeriod(id);
-      setNotification({ text: 'Periodo cerrado y bloqueado para auditoría.', type: 'success' });
+      setNotification({ text: 'Periodo cerrado: versión congelada, sellada y en envío a nómina.', type: 'success' });
       await loadPeriods();
       await loadPeriodDetail(id);
     } catch (err: any) {
-      setNotification({ text: err.message || 'Error al cerrar periodo', type: 'error' });
+      const det = err?.data?.detail;
+      const text = typeof det === 'object' && det?.mensaje ? `${det.mensaje} Revise el panel de pre-nómina.` : err.message || 'Error al cerrar periodo';
+      setNotification({ text, type: 'error' });
+    } finally {
+      setIsClosing(false);
+      setPanelKey(k => k + 1);
     }
   };
 
   const handleReopenPeriod = async (id: string) => {
-    if (!window.confirm('¿Desea reabrir este periodo para realizar correcciones extraordinarias?')) return;
+    const motivo = window.prompt(
+      'Reabrir el periodo genera una NUEVA versión al volver a cerrar (la enviada se conserva). Escriba el motivo (mín. 10 caracteres):'
+    );
+    if (motivo === null) return;
+    if (motivo.trim().length < 10) {
+      setNotification({ text: 'El motivo de reapertura debe tener al menos 10 caracteres.', type: 'error' });
+      return;
+    }
     try {
-      await reopenPayrollPeriod(id);
+      await reopenPayrollPeriod(id, motivo.trim());
       setNotification({ text: 'Periodo reabierto para edición.', type: 'success' });
       await loadPeriods();
       await loadPeriodDetail(id);
@@ -516,7 +534,7 @@ export const PayrollPeriodsManager: React.FC = () => {
                 >
                   {visiblePeriods.map(p => (
                     <option key={p.id} value={p.id} className="bg-card text-foreground">
-                      {p.nombre} ({p.fecha_inicio} al {p.fecha_fin}) • {p.status === 'cerrado' ? '🔒 CERRADO' : '🟢 ABIERTO'}
+                      {p.nombre} ({p.fecha_inicio} al {p.fecha_fin}) • {p.status !== 'abierto' ? '🔒 CERRADO' : '🟢 ABIERTO'}
                     </option>
                   ))}
                 </select>
@@ -559,10 +577,10 @@ export const PayrollPeriodsManager: React.FC = () => {
                   <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-muted/80 text-muted-foreground border border-border/60">
                     {selectedPeriod.tipo}
                   </span>
-                  {selectedPeriod.status === 'cerrado' ? (
-                    <Badge variant="outline" className="text-xs bg-slate-500/15 text-slate-300 border-slate-500/30 flex items-center gap-1">
+                  {selectedPeriod.status !== 'abierto' ? (
+                    <Badge variant="outline" className={`text-xs flex items-center gap-1 ${selectedPeriod.status === 'enviado' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-slate-500/15 text-slate-300 border-slate-500/30'}`}>
                       <Lock className="h-3 w-3" />
-                      Periodo Bloqueado (Auditoría)
+                      {selectedPeriod.status === 'enviado' ? 'Enviado a nómina' : 'Cerrado'} · v{selectedPeriod.version ?? 1}
                     </Badge>
                   ) : (
                     <Badge variant="outline" className="text-xs bg-emerald-500/15 text-emerald-400 border-emerald-500/30 flex items-center gap-1">
@@ -575,13 +593,16 @@ export const PayrollPeriodsManager: React.FC = () => {
                   <span>
                     Rango oficial: <strong className="font-mono text-foreground">{selectedPeriod.fecha_inicio}</strong> al <strong className="font-mono text-foreground">{selectedPeriod.fecha_fin}</strong>
                   </span>
-                  {selectedPeriod.status === 'cerrado' && selectedPeriod.cerrado_por && (
+                  {selectedPeriod.status !== 'abierto' && selectedPeriod.cerrado_por && (
                     <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-mono">
                       <ShieldCheck className="h-3 w-3" />
                       Auditado por: {selectedPeriod.cerrado_por}
                     </span>
                   )}
                   {selectedPeriod.notas && <span className="italic">• {selectedPeriod.notas}</span>}
+                  {selectedPeriod.motivo_reapertura && (
+                    <span className="text-amber-400">• Reabierto por {selectedPeriod.reabierto_por}: “{selectedPeriod.motivo_reapertura}”</span>
+                  )}
                 </p>
               </div>
 
@@ -591,10 +612,11 @@ export const PayrollPeriodsManager: React.FC = () => {
                   <Button
                     size="sm"
                     onClick={() => handleClosePeriod(selectedPeriod.id)}
+                    disabled={isClosing}
                     className="h-8 text-xs bg-slate-800 hover:bg-slate-700 text-white font-medium flex items-center gap-1.5 border border-slate-700"
                   >
                     <Lock className="h-3.5 w-3.5 text-amber-400" />
-                    <span>Cerrar & Bloquear Periodo</span>
+                    <span>{isClosing ? 'Recalculando y cerrando…' : 'Cerrar semana y enviar a nómina'}</span>
                   </Button>
                 ) : (
                   <Button
@@ -608,6 +630,7 @@ export const PayrollPeriodsManager: React.FC = () => {
                   </Button>
                 )}
 
+                {!selectedPeriod.version && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -617,8 +640,11 @@ export const PayrollPeriodsManager: React.FC = () => {
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
+                )}
               </div>
             </div>
+
+            <PrenominaPanel periodId={selectedPeriod.id} status={selectedPeriod.status} refreshKey={`${panelKey}-${selectedPeriod.version}`} onNotify={notify} />
 
             {/* Direct Exporters Bar */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -842,7 +868,7 @@ export const PayrollPeriodsManager: React.FC = () => {
                         </TableCell>
                         <TableCell className="text-center">
                           {(emp.vacaciones && emp.vacaciones > 0) ? (
-                            <span className="text-sky-400 font-bold px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/25 cursor-help" title="Vacaciones de Ley Art. 76 LFT">
+                            <span className="text-sky-400 font-bold px-1.5 py-0.5 rounded bg-sky-500/10 border border-sky-500/25 cursor-help" title="Vacaciones de Ley">
                               {emp.vacaciones}d
                             </span>
                           ) : (
@@ -1138,7 +1164,7 @@ export const PayrollPeriodsManager: React.FC = () => {
                   onClick={() => setCatalogStatusFilter('cerrado')}
                   className="h-7 text-xs font-medium px-2.5 text-slate-400"
                 >
-                  Cerrados ({periods.filter(p => p.status === 'cerrado').length})
+                  Cerrados ({periods.filter(p => p.status !== 'abierto').length})
                 </Button>
               </div>
             </div>
@@ -1165,7 +1191,7 @@ export const PayrollPeriodsManager: React.FC = () => {
                     <TableBody>
                       {filteredCatalogPeriods.map(p => {
                         const isSelected = p.id === selectedPeriodId;
-                        const isClosed = p.status === 'cerrado';
+                        const isClosed = p.status !== 'abierto';
                         return (
                           <TableRow
                             key={p.id}

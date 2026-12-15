@@ -11,11 +11,14 @@ import {
   Server,
   PanelLeftClose,
   PanelLeftOpen,
+  ShieldCheck,
+  Scale,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
+import { useAuth } from '@/context/AuthContext';
 
-export type NavPage = 'dashboard' | 'live' | 'devices' | 'employees' | 'schedules' | 'reports';
+export type NavPage = 'dashboard' | 'live' | 'devices' | 'employees' | 'schedules' | 'reports' | 'compliance' | 'security';
 
 interface SidebarProps {
   currentPage: NavPage;
@@ -125,7 +128,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: null,
       dotIndicator: null,
     },
+    {
+      id: 'compliance' as NavPage,
+      section: 'attendance',
+      label: 'Cumplimiento LFT & Nómina',
+      icon: Scale,
+      badge: null,
+      dotIndicator: null,
+    },
+    {
+      id: 'security' as NavPage,
+      label: 'Seguridad & Accesos',
+      icon: ShieldCheck,
+      badge: null,
+      dotIndicator: null,
+    },
   ];
+
+  const { can } = useAuth();
+  const visibleNavItems = navItems.filter(item => can((item as { section?: string }).section ?? item.id, 'read'));
 
   return (
     <aside
@@ -186,7 +207,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
         )}
 
-        {navItems.map(item => {
+        {visibleNavItems.map(item => {
           const Icon = item.icon;
           const isActive = currentPage === item.id;
 

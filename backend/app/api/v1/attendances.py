@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
@@ -67,6 +67,31 @@ async def list_attendances(
     logs_res = await db.execute(stmt)
     rows = logs_res.all()
 
+    # AUD-001 & AUD-005: Determinar banderas is_bounce_discarded y has_adjustment
+    from app.core.config import settings
+    from app.models.adjustment import AttendanceAdjustment
+
+    debounce_sec = getattr(settings, "ATTENDANCE_DEBOUNCE_SECONDS", 60)
+    sorted_page_logs = sorted(rows, key=lambda r: (r[0].pin, r[0].punch_time))
+    discarded_ids = set()
+    for i in range(1, len(sorted_page_logs)):
+        curr_log = sorted_page_logs[i][0]
+        prev_log = sorted_page_logs[i - 1][0]
+        if curr_log.pin == prev_log.pin:
+            delta_sec = abs((curr_log.punch_time - prev_log.punch_time).total_seconds())
+            if delta_sec < debounce_sec:
+                discarded_ids.add(curr_log.id)
+
+    log_ids = [log.id for log, _, _, _ in rows]
+    adjusted_log_ids = set()
+    if log_ids:
+        stmt_adj = select(AttendanceAdjustment.attendance_log_id).where(
+            AttendanceAdjustment.attendance_log_id.in_(log_ids),
+            AttendanceAdjustment.status == "aprobado",
+        )
+        res_adj = await db.execute(stmt_adj)
+        adjusted_log_ids = set(res_adj.scalars().all())
+
     items = []
     for log, dev_alias, user_name, user_photo in rows:
         items.append(
@@ -85,6 +110,8 @@ async def list_attendances(
                 "is_manual": log.is_manual,
                 "manual_reason": log.manual_reason,
                 "operator": log.operator,
+                "is_bounce_discarded": log.id in discarded_ids,
+                "has_adjustment": log.id in adjusted_log_ids,
             }
         )
 
@@ -106,6 +133,11 @@ async def create_manual_punch(
     user = res_user.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"No existe colaborador con PIN {payload.pin}")
+
+    from app.services.period_lock import assert_date_unlocked, local_date
+    if not (payload.manual_reason or "").strip():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="El motivo es obligatorio.")
+    await assert_date_unlocked(db, local_date(payload.punch_time), "registrar la checada manual")
 
     operator_name = current_user.full_name or current_user.username
     log = AttendanceLog(
@@ -129,7 +161,7 @@ async def create_manual_punch(
     # Recalcular jornada para reflejar en pre-nómina de inmediato
     try:
         from app.workers.tasks.summary_calculator import calculate_daily_summary_async
-        await calculate_daily_summary_async(payload.punch_time.date(), employee_pin=payload.pin)
+        await calculate_daily_summary_async(local_date(payload.punch_time), employee_pin=payload.pin)
     except Exception:
         pass
 
@@ -144,7 +176,7 @@ async def create_manual_punch(
     }
 
 
-@router.put("/{punch_id}", response_model=dict)
+@router.put("/{punch_id}", response_model=dict, status_code=202)
 async def update_manual_punch(
     punch_id: uuid.UUID,
     payload: AttendanceManualUpdate,
@@ -152,44 +184,45 @@ async def update_manual_punch(
     current_user: UserProfile = Depends(get_current_user),
 ):
     """
-    Modifica una checada existente con registro de auditoría del supervisor/admin y recalcula pre-nómina.
+    Registro electrónico de jornada inmutable: una checada NO se modifica. Esta operación crea una
+    solicitud de ajuste tipo 'editar' (pendiente de aprobación por otra persona) que conserva la
+    checada original y aplica la corrección en el cálculo una vez aprobada.
     """
     from fastapi import HTTPException, status
-    stmt = select(AttendanceLog).where(AttendanceLog.id == punch_id)
-    res = await db.execute(stmt)
-    log = res.scalar_one_or_none()
+    from app.api.v1.attendance_adjustments import ensure_user_profile_exists
+    from app.models.adjustment import AttendanceAdjustment, AdjustmentStatus
+    from app.services.period_lock import assert_date_unlocked, local_date
+
+    log = (await db.execute(select(AttendanceLog).where(AttendanceLog.id == punch_id))).scalar_one_or_none()
     if not log:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Checada no encontrada")
+    if not (payload.manual_reason or "").strip():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="El motivo es obligatorio.")
 
-    old_date = log.punch_time.date()
-    operator_name = current_user.full_name or current_user.username
+    nueva_hora = payload.punch_time or log.punch_time
+    await assert_date_unlocked(db, local_date(log.punch_time), "ajustar la checada")
+    await assert_date_unlocked(db, local_date(nueva_hora), "ajustar la checada")
 
-    if payload.punch_time is not None:
-        log.punch_time = payload.punch_time
-    if payload.status is not None:
-        log.status = payload.status
-
-    log.is_manual = True
-    log.manual_reason = payload.manual_reason
-    log.operator = operator_name
+    solicitante_id = await ensure_user_profile_exists(db, current_user)
+    adj = AttendanceAdjustment(
+        id=uuid.uuid4(),
+        tipo_ajuste="editar",
+        attendance_log_id=log.id,
+        pin=log.pin,
+        fecha_hora_ajuste=nueva_hora,
+        sentido=payload.status if payload.status is not None else log.status,
+        motivo=payload.manual_reason.strip(),
+        status=AdjustmentStatus.PENDIENTE.value,
+        solicitado_por_user_id=solicitante_id,
+        fecha_solicitud=datetime.now(timezone.utc),
+    )
+    db.add(adj)
     await db.commit()
-    await db.refresh(log)
-
-    try:
-        from app.workers.tasks.summary_calculator import calculate_daily_summary_async
-        await calculate_daily_summary_async(old_date, employee_pin=log.pin)
-        if log.punch_time.date() != old_date:
-            await calculate_daily_summary_async(log.punch_time.date(), employee_pin=log.pin)
-    except Exception:
-        pass
-
     return {
         "success": True,
-        "message": "Checada actualizada y pre-nómina recalculada",
-        "id": str(log.id),
-        "punch_time": log.punch_time.isoformat(),
-        "status": log.status,
-        "operator": operator_name,
+        "message": "La checada original se conserva. Se creó una solicitud de ajuste pendiente de aprobación.",
+        "adjustment_id": str(adj.id),
+        "status": adj.status,
     }
 
 
@@ -200,25 +233,17 @@ async def delete_punch(
     current_user: UserProfile = Depends(get_current_user),
 ):
     """
-    Elimina una checada inválida o duplicada y recalcula la pre-nómina.
+    AUD-005: El borrado físico de checadas en AttendanceLog está prohibido para preservar
+    la inmutabilidad del registro de asistencia.
+    Cualquier corrección o anulación debe realizarse mediante un ajuste auditado
+    (AttendanceAdjustment) con usuario, fecha y motivo, conservando el registro original.
     """
     from fastapi import HTTPException, status
-    stmt = select(AttendanceLog).where(AttendanceLog.id == punch_id)
-    res = await db.execute(stmt)
-    log = res.scalar_one_or_none()
-    if not log:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Checada no encontrada")
-
-    punch_date = log.punch_time.date()
-    pin = log.pin
-
-    await db.delete(log)
-    await db.commit()
-
-    try:
-        from app.workers.tasks.summary_calculator import calculate_daily_summary_async
-        await calculate_daily_summary_async(punch_date, employee_pin=pin)
-    except Exception:
-        pass
-
-    return {"success": True, "message": "Checada eliminada y pre-nómina recalculada"}
+    raise HTTPException(
+        status_code=status.HTTP_405_METHOD_NOT_ALLOWED,
+        detail=(
+            "Operación no permitida: El borrado físico de checadas biométricas no está permitido. "
+            "Para corregir o anular una checada debe registrarse un ajuste auditado "
+            "(AttendanceAdjustment) con usuario, fecha y motivo, preservando el registro original."
+        ),
+    )

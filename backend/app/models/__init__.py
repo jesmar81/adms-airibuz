@@ -11,6 +11,15 @@ from app.models.overtime import OvertimeAuthorization
 from app.models.break_override import BreakScheduleOverride
 from app.models.payroll_period import PayrollPeriod
 from app.models.incident import EmployeeIncident, IncidentCategory, OFFICIAL_INCIDENT_CATALOG
+from app.models.user_profile import UserProfileModel
+from app.models.adjustment import AttendanceAdjustment, AdjustmentType, AdjustmentStatus
+from app.models.shift_break_config import ShiftBreakConfig
+from app.models.time_replacement import TimeReplacementPermit
+from app.models.vacation import VacationInitialBalance
+from app.models.api_key import APIKeyModel
+from app.models.shift_day_schedule import ShiftDaySchedule
+from app.models.app_setting import AppSetting
+from app.models.prenomina import PayrollPeriodSnapshot, PayrollConcept, WebhookEndpoint, WebhookDelivery, PayrollAcknowledgment
 
 __all__ = [
     "Base",
@@ -33,4 +42,19 @@ __all__ = [
     "EmployeeIncident",
     "IncidentCategory",
     "OFFICIAL_INCIDENT_CATALOG",
+    "UserProfileModel",
+    "AttendanceAdjustment",
+    "AdjustmentType",
+    "AdjustmentStatus",
+    "ShiftBreakConfig",
+    "TimeReplacementPermit",
+    "VacationInitialBalance",
+    "APIKeyModel",
+    "ShiftDaySchedule",
+    "AppSetting",
+    "PayrollPeriodSnapshot",
+    "PayrollConcept",
+    "WebhookEndpoint",
+    "WebhookDelivery",
+    "PayrollAcknowledgment",
 ]

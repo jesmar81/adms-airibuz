@@ -86,7 +86,7 @@ OFFICIAL_INCIDENT_CATALOG: List[Dict[str, Any]] = [
     },
     {
         "codigo": "vacaciones",
-        "nombre": "Vacaciones (Art. 76 LFT)",
+        "nombre": "Vacaciones",
         "categoria": "vacaciones",
         "es_default": False,
         "descripcion": "Periodo vacacional de ley con goce de salario íntegro y prima vacacional.",
@@ -178,6 +178,10 @@ class EmployeeIncident(Base, TimestampMixin):
     fecha_inicio: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     fecha_fin: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     dias_duracion: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    dias_laborales: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    dias_naturales: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    dias_descanso: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    dias_festivos: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     # Requerido obligatoriamente si es Incapacidad IMSS
     numero_incapacidad_imss: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)

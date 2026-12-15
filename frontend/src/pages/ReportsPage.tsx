@@ -16,11 +16,12 @@ import { ExportButtons } from '@/components/reports/ExportButtons';
 import { PayrollPeriodsManager } from '@/components/payroll/PayrollPeriodsManager';
 import { ManualPunchesManager } from '@/components/payroll/ManualPunchesManager';
 import { IncidentsManager } from '@/components/payroll/IncidentsManager';
+import { EnterpriseVacationManager } from '@/components/vacations/EnterpriseVacationManager';
 import { getSummaries, recalculateSummaries } from '@/api/reports';
 import type { AttendanceSummary, SummaryStatus } from '@/types';
-import { ShieldCheck } from 'lucide-react';
+import { ShieldCheck, Sun } from 'lucide-react';
 
-type ReportTab = 'periods' | 'summaries' | 'manual' | 'incidents';
+type ReportTab = 'periods' | 'summaries' | 'manual' | 'incidents' | 'vacations';
 
 export const ReportsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ReportTab>('periods');
@@ -142,6 +143,18 @@ export const ReportsPage: React.FC = () => {
           <ShieldCheck className="h-4 w-4" />
           <span>Incidencias Oficiales & IMSS</span>
         </button>
+
+        <button
+          onClick={() => setActiveTab('vacations')}
+          className={`flex items-center space-x-2 px-4 py-2 text-xs font-semibold rounded-lg transition-all ${
+            activeTab === 'vacations'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+          }`}
+        >
+          <Sun className="h-4 w-4 text-amber-400" />
+          <span>Control de Vacaciones Enterprise</span>
+        </button>
       </div>
 
       {/* Tab 1: Periodos de Nómina y Cierres */}
@@ -207,6 +220,9 @@ export const ReportsPage: React.FC = () => {
 
       {/* Tab 4: Incidencias Oficiales & IMSS */}
       {activeTab === 'incidents' && <IncidentsManager />}
+
+      {/* Tab 5: Control de Vacaciones Enterprise */}
+      {activeTab === 'vacations' && <EnterpriseVacationManager />}
     </div>
   );
 };

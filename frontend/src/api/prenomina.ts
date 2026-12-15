@@ -1,0 +1,85 @@
+import { apiClient, apiDownloadBlob, triggerFileDownload } from './client';
+
+export interface Pendiente { codigo: string; pin?: string | null; fecha?: string | null; mensaje: string; biometric_user_id?: string }
+
+export interface PeriodValidation {
+  puede_cerrar: boolean;
+  estatus: string;
+  pendientes: Pendiente[];
+  avisos?: Pendiente[];
+  alertas_legales: { pin: string; fecha: string; alerta: string }[];
+}
+
+export interface PeriodVersion { version: number; sha256: string; empleados: number; creado_por: string; creado_en: string }
+
+export interface Delivery {
+  id: string; destino: string; version: number; evento: string; estatus: string; intentos: number;
+  respuesta_http?: number | null; error?: string | null; siguiente_intento?: string | null; entregado_en?: string | null;
+}
+
+export type AckStatus = 'pendiente' | 'firmado_conforme' | 'firmado_con_observaciones' | 'se_nego_a_firmar';
+export interface Acuse {
+  pin: string; nombre?: string | null; folio: string; estatus: AckStatus; observaciones?: string | null;
+  capturado_por?: string | null; capturado_en?: string | null; huella: string;
+}
+
+export interface WebhookEndpoint {
+  id: string; nombre: string; url: string; eventos: string[]; activo: boolean; tiene_cabeceras: boolean;
+}
+export interface WebhookIn {
+  nombre: string; url: string; secreto?: string; cabeceras?: Record<string, string> | null; eventos: string[]; activo: boolean;
+}
+export interface Concept {
+  codigo: string; nombre: string; tipo: 'percepcion' | 'deduccion' | 'informativo'; unidad: string;
+  clave_externa?: string | null; activo: boolean;
+}
+
+export const ACK_LABEL: Record<AckStatus, string> = {
+  pendiente: 'Pendiente',
+  firmado_conforme: 'Firmado conforme',
+  firmado_con_observaciones: 'Firmado con observaciones',
+  se_nego_a_firmar: 'Se negó a firmar',
+};
+
+export const getValidation = (id: string) => apiClient<PeriodValidation>(`/payroll-periods/${id}/validacion`);
+export const getVersions = (id: string) => apiClient<PeriodVersion[]>(`/payroll-periods/${id}/versiones`);
+export const getDeliveries = (id: string) => apiClient<Delivery[]>(`/payroll-periods/${id}/entregas`);
+export const resend = (id: string) => apiClient<{ encoladas: number }>(`/payroll-periods/${id}/enviar`, { method: 'POST' });
+export const getAcuses = (id: string, version?: number) =>
+  apiClient<{ version: number; vigente: boolean; resumen: Record<AckStatus, number>; acuses: Acuse[] }>(
+    `/payroll-periods/${id}/acuses${version ? `?version=${version}` : ''}`
+  );
+export const captureAcuse = (id: string, pin: string, status: AckStatus, observaciones?: string) =>
+  apiClient(`/payroll-periods/${id}/acuses/${encodeURIComponent(pin)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ status, observaciones }),
+  });
+export async function downloadAcuses(id: string, pins?: string[], version?: number) {
+  const q = new URLSearchParams();
+  (pins || []).forEach(p => q.append('pin', p));
+  if (version) q.set('version', String(version));
+  const blob = await apiDownloadBlob(`/payroll-periods/${id}/acuses.pdf?${q.toString()}`);
+  triggerFileDownload(blob, `acuses_${pins && pins.length === 1 ? pins[0] : 'lote'}.pdf`);
+}
+export async function downloadVersionJson(id: string, evento: string, version?: number) {
+  const blob = await apiDownloadBlob(`/payroll-periods/${id}/prenomina?evento=${evento}${version ? `&version=${version}` : ''}`);
+  triggerFileDownload(blob, `${evento}_v${version ?? 'vigente'}.json`);
+}
+export const createWeeklyPeriod = (fecha?: string) =>
+  apiClient<{ id: string }>(`/payroll-periods/semana${fecha ? `?fecha=${fecha}` : ''}`, { method: 'POST' });
+
+export const listWebhooks = () => apiClient<WebhookEndpoint[]>('/integraciones/webhooks');
+export const createWebhook = (p: WebhookIn) =>
+  apiClient<WebhookEndpoint>('/integraciones/webhooks', { method: 'POST', body: JSON.stringify(p) });
+export const updateWebhook = (id: string, p: WebhookIn) =>
+  apiClient<WebhookEndpoint>(`/integraciones/webhooks/${id}`, { method: 'PUT', body: JSON.stringify(p) });
+export const testWebhook = (id: string) =>
+  apiClient<{ ok: boolean; http: number | null; respuesta: string }>(`/integraciones/webhooks/${id}/probar`, { method: 'POST' });
+
+export const listConcepts = () => apiClient<Concept[]>('/prenomina/conceptos');
+export const updateConcept = (codigo: string, p: Partial<Concept>) =>
+  apiClient<Concept>(`/prenomina/conceptos/${codigo}`, { method: 'PUT', body: JSON.stringify(p) });
+
+export const getCompany = () => apiClient<{ empresa_nombre: string }>('/settings/empresa');
+export const putCompany = (empresa_nombre: string) =>
+  apiClient<{ empresa_nombre: string }>('/settings/empresa', { method: 'PUT', body: JSON.stringify({ empresa_nombre }) });

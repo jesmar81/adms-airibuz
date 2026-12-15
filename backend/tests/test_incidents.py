@@ -124,6 +124,10 @@ async def test_summary_calculator_default_falta_injustificada():
         async def execute(self, stmt):
             stmt_str = str(stmt)
             mock_res = MagicMock()
+            if "FROM payroll_periods" in stmt_str or "FROM app_settings" in stmt_str or "FROM shift_day_schedules" in stmt_str or "FROM attendance_adjustments" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = None
+                mock_res.scalars.return_value.all.return_value = []
+                return mock_res
             if "FROM holidays" in stmt_str:
                 mock_res.scalar_one_or_none.return_value = None
             elif "FROM biometric_users" in stmt_str:
@@ -205,6 +209,10 @@ async def test_summary_calculator_applies_approved_incapacidad():
         async def execute(self, stmt):
             stmt_str = str(stmt)
             mock_res = MagicMock()
+            if "FROM payroll_periods" in stmt_str or "FROM app_settings" in stmt_str or "FROM shift_day_schedules" in stmt_str or "FROM attendance_adjustments" in stmt_str:
+                mock_res.scalar_one_or_none.return_value = None
+                mock_res.scalars.return_value.all.return_value = []
+                return mock_res
             if "FROM holidays" in stmt_str:
                 mock_res.scalar_one_or_none.return_value = None
             elif "FROM biometric_users" in stmt_str:

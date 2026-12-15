@@ -4,8 +4,25 @@ from sqlalchemy.ext.asyncio import (
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy import event, text
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 from app.core.config import settings
+
+
+@event.listens_for(Session, "after_begin")
+def _set_ledger_actor(session, transaction, connection):
+    """Propaga el usuario autenticado a la bitácora de integridad (variable local de la transacción)."""
+    actor = session.info.get("actor")
+    if actor:
+        connection.execute(text("SELECT set_config('adms.actor', :a, true)"), {"a": str(actor)[:150]})
+
+
+async def bind_actor(session, actor: str) -> None:
+    """Asocia el actor a la sesión: transacción en curso y siguientes."""
+    session.info["actor"] = actor
+    if session.in_transaction():
+        await session.execute(text("SELECT set_config('adms.actor', :a, true)"), {"a": str(actor)[:150]})
 
 # Motor asíncrono para PostgreSQL usando asyncpg
 engine = create_async_engine(

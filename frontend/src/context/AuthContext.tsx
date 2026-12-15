@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import type { AuthUser, LoginResponse } from '@/types';
 
 interface AuthContextType {
@@ -6,8 +6,12 @@ interface AuthContextType {
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (username: string, password: string) => Promise<boolean>;
+  login: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
+  can: (section: string, action: string) => boolean;
+  canViewSensitive: () => boolean;
+  isSuperAdmin: () => boolean;
+  refreshProfile: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -38,6 +42,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localStorage.removeItem(TOKEN_KEY);
     return null;
   });
+
   const [user, setUser] = useState<AuthUser | null>(() => {
     const saved = localStorage.getItem(USER_KEY);
     if (saved) {
@@ -47,51 +52,67 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return null;
       }
     }
-    // Default admin credentials
-    return {
-      id: 'usr-admin-01',
-      username: 'admin@empresa.com',
-      full_name: 'Administrador General',
-      role: 'admin',
-    };
+    return null;
   });
+
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
-  const authenticateDefault = async () => {
+  const logout = useCallback(() => {
+    setToken(null);
+    setUser(null);
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    const currentToken = localStorage.getItem(TOKEN_KEY);
+    if (!currentToken || isTokenExpired(currentToken)) {
+      logout();
+      return;
+    }
+
     try {
-      const res = await fetch('/api/v1/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: 'admin@empresa.com', password: 'PasswordSeguro123!' }),
+      const res = await fetch('/api/v1/auth/me', {
+        headers: { Authorization: `Bearer ${currentToken}` },
       });
       if (res.ok) {
-        const data = await res.json();
-        if (data?.access_token) {
-          setToken(data.access_token);
-          setUser(data.user);
-          localStorage.setItem(TOKEN_KEY, data.access_token);
-        }
+        const freshUser: AuthUser = await res.json();
+        setUser(freshUser);
+        localStorage.setItem(USER_KEY, JSON.stringify(freshUser));
+      } else if (res.status === 401) {
+        // Token revocado o inválido
+        logout();
       }
     } catch {
-      // Ignorar si backend reiniciando
+      // Error de red, mantener caché de usuario actual
     }
-  };
+  }, [logout]);
 
   useEffect(() => {
     if (!token || isTokenExpired(token)) {
-      authenticateDefault();
+      logout();
+    } else {
+      refreshProfile();
     }
 
     // Comprobación periódica de expiración cada 60s
     const interval = setInterval(() => {
       const currentToken = localStorage.getItem(TOKEN_KEY);
       if (!currentToken || isTokenExpired(currentToken)) {
-        authenticateDefault();
+        logout();
       }
     }, 60000);
 
-    return () => clearInterval(interval);
-  }, [token]);
+    const handleUnauthorized = () => {
+      logout();
+    };
+    window.addEventListener('adms:unauthorized', handleUnauthorized);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('adms:unauthorized', handleUnauthorized);
+    };
+  }, [token, refreshProfile, logout]);
 
   useEffect(() => {
     if (token) {
@@ -109,10 +130,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user]);
 
-  const login = async (username: string, password: string): Promise<boolean> => {
+  const login = async (username: string, password: string): Promise<{ success: boolean; error?: string }> => {
     setIsLoading(true);
     try {
-      // Attempt real backend call
       const res = await fetch('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -123,48 +143,58 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const data: LoginResponse = await res.json();
         setToken(data.access_token);
         setUser(data.user);
+        localStorage.setItem(TOKEN_KEY, data.access_token);
+        localStorage.setItem(USER_KEY, JSON.stringify(data.user));
         setIsLoading(false);
-        return true;
+        return { success: true };
+      } else {
+        const errData = await res.json().catch(() => ({ detail: 'Credenciales inválidas' }));
+        setIsLoading(false);
+        return { success: false, error: errData.detail || 'Error al iniciar sesión' };
       }
-    } catch {
-      // Backend may be booting or in dev mode: provide fallback enterprise authentication
-    }
-
-    // Fallback enterprise demo credentials
-    if (username && password) {
-      const demoToken = 'mock_jwt_enterprise_token_' + Date.now();
-      const demoUser: AuthUser = {
-        id: 'usr-admin-01',
-        username: username || 'admin@airibuz.corp',
-        full_name: 'Jesus Marcos Ramirez',
-        role: 'admin',
-      };
-      setToken(demoToken);
-      setUser(demoUser);
+    } catch (err: any) {
       setIsLoading(false);
-      return true;
+      return { success: false, error: 'No se pudo contactar al servidor ADMS' };
     }
-
-    setIsLoading(false);
-    return false;
   };
 
-  const logout = () => {
-    setToken(null);
-    setUser(null);
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
-  };
+  const can = useCallback((section: string, action: string): boolean => {
+    if (!user) return false;
+    if (user.is_superadmin || user.role === 'superadmin') return true;
+    if (!user.permissions) return false;
+    const actions = user.permissions[section];
+    if (!actions || !Array.isArray(actions)) return false;
+    return actions.includes(action);
+  }, [user]);
+
+  const canViewSensitive = useCallback((): boolean => {
+    if (!user) return false;
+    return !!(
+      user.is_superadmin ||
+      user.can_view_sensitive ||
+      user.role === 'superadmin' ||
+      user.role === 'admin' ||
+      user.role === 'rh'
+    );
+  }, [user]);
+
+  const isSuperAdmin = useCallback((): boolean => {
+    return !!(user?.is_superadmin || user?.role === 'superadmin');
+  }, [user]);
 
   return (
     <AuthContext.Provider
       value={{
         user,
         token,
-        isAuthenticated: !!token || !!user,
+        isAuthenticated: !!token && !!user,
         isLoading,
         login,
         logout,
+        can,
+        canViewSensitive,
+        isSuperAdmin,
+        refreshProfile,
       }}
     >
       {children}

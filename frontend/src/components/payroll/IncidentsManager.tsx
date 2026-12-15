@@ -7,6 +7,7 @@ import {
   Trash2,
   Calendar,
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   ShieldCheck,
   ShieldAlert,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
 import {
   Table,
   TableHeader,
@@ -33,6 +35,7 @@ import {
   getIncidents,
   createIncident,
   deleteIncident,
+  calculateIncidentDays,
 } from '@/api/incidents';
 import { getUsers } from '@/api/users';
 import type {
@@ -40,6 +43,7 @@ import type {
   EmployeeIncident,
   EmployeeIncidentCreate,
   BiometricUser,
+  IncidentDaysCalculationResponse,
 } from '@/types';
 
 export const IncidentsManager: React.FC = () => {
@@ -68,6 +72,32 @@ export const IncidentsManager: React.FC = () => {
   const [formMotivo, setFormMotivo] = useState('');
   const [formDiagnostico, setFormDiagnostico] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Cómputo inteligente de días según horario y turno del trabajador
+  const [daysCalc, setDaysCalc] = useState<IncidentDaysCalculationResponse | null>(null);
+  const [isCalculatingDays, setIsCalculatingDays] = useState(false);
+
+  useEffect(() => {
+    if (!formUserId || !formFechaInicio || !formFechaFin || formFechaFin < formFechaInicio) {
+      setDaysCalc(null);
+      return;
+    }
+    let active = true;
+    setIsCalculatingDays(true);
+    calculateIncidentDays(formUserId, formFechaInicio, formFechaFin, formTipo)
+      .then(res => {
+        if (active) setDaysCalc(res);
+      })
+      .catch(() => {
+        if (active) setDaysCalc(null);
+      })
+      .finally(() => {
+        if (active) setIsCalculatingDays(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [formUserId, formFechaInicio, formFechaFin, formTipo]);
 
   const loadData = async () => {
     setLoading(true);
@@ -287,7 +317,7 @@ export const IncidentsManager: React.FC = () => {
         return (
           <Badge className="bg-sky-500/15 text-sky-400 border border-sky-500/30 flex items-center gap-1 font-semibold text-[11px]">
             <Sun className="h-3 w-3 text-sky-400" />
-            Vacaciones (Art. 76 LFT)
+            Vacaciones
           </Badge>
         );
       case 'falta_injustificada':
@@ -423,7 +453,7 @@ export const IncidentsManager: React.FC = () => {
           <div className="text-xl font-bold font-mono text-sky-400 mt-1">
             {totalVacaciones}
           </div>
-          <span className="text-[10px] text-muted-foreground">Art. 76 LFT remuneradas</span>
+          <span className="text-[10px] text-muted-foreground">Vacaciones remuneradas</span>
         </div>
 
         <div className="rounded-xl border border-border/80 bg-card/60 p-3.5">
@@ -573,7 +603,14 @@ export const IncidentsManager: React.FC = () => {
                     {inc.fecha_inicio} al {inc.fecha_fin}
                   </TableCell>
                   <TableCell className="text-center font-bold text-foreground">
-                    {inc.dias_duracion} {inc.dias_duracion === 1 ? 'día' : 'días'}
+                    <div className="space-y-0.5">
+                      <div>{inc.dias_duracion} {inc.dias_duracion === 1 ? 'd' : 'd'}</div>
+                      {inc.dias_descanso !== undefined && inc.dias_descanso > 0 && (
+                        <div className="text-[10px] text-amber-400 font-normal">
+                          +{inc.dias_descanso} desc.
+                        </div>
+                      )}
+                    </div>
                   </TableCell>
                   <TableCell className="text-center">
                     {inc.numero_incapacidad_imss ? (
@@ -709,7 +746,7 @@ export const IncidentsManager: React.FC = () => {
                 <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 space-y-3 animate-fade-in">
                   <div className="flex items-center gap-2 text-amber-300 font-semibold">
                     <Hospital className="h-4 w-4" />
-                    <span>Requisitos Normativos del IMSS (Art. 42 LFT)</span>
+                    <span>Requisitos Normativos del IMSS</span>
                   </div>
 
                   <div className="space-y-1">
@@ -786,24 +823,95 @@ export const IncidentsManager: React.FC = () => {
                 </div>
               </div>
 
-              {/* Conteo de días y goce de sueldo */}
-              <div className="flex items-center justify-between p-3 rounded-lg border border-border/70 bg-muted/20">
-                <div className="flex items-center gap-2">
-                  <Calendar className="h-4 w-4 text-primary" />
-                  <span className="font-bold text-foreground">
-                    Duración: {formDiasDuracion} {formDiasDuracion === 1 ? 'día' : 'días'}
-                  </span>
+              {/* Cómputo inteligente de días según horario y descanso semanal */}
+              <div className="p-3.5 rounded-xl border border-primary/30 bg-primary/5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Calendar className="h-4 w-4 text-primary" />
+                    <span className="font-bold text-foreground">
+                      {isCalculatingDays ? (
+                        <span className="text-muted-foreground flex items-center gap-1.5 font-normal">
+                          <RefreshCw className="h-3 w-3 animate-spin text-primary" />
+                          Consultando horario del trabajador...
+                        </span>
+                      ) : daysCalc ? (
+                        <span>
+                          Duración efectiva:{' '}
+                          <span className="text-primary font-bold">
+                            {daysCalc.dias_efectivos} {daysCalc.dias_efectivos === 1 ? 'día hábil' : 'días hábiles'}
+                          </span>
+                        </span>
+                      ) : (
+                        <span>
+                          Duración: {formDiasDuracion} {formDiasDuracion === 1 ? 'día' : 'días'}
+                        </span>
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <span className="font-medium text-xs text-foreground">Con Goce de Sueldo</span>
+                    <Switch
+                      checked={formConGoce}
+                      onCheckedChange={setFormConGoce}
+                    />
+                  </div>
                 </div>
 
-                <label className="flex items-center gap-2 cursor-pointer font-medium text-foreground">
-                  <input
-                    type="checkbox"
-                    checked={formConGoce}
-                    onChange={e => setFormConGoce(e.target.checked)}
-                    className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
-                  />
-                  <span>Con Goce de Sueldo</span>
-                </label>
+                {daysCalc && (
+                  <div className="space-y-2 pt-1 border-t border-border/50">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="text-muted-foreground">
+                        Turno: <strong className="text-foreground">{daysCalc.turno_nombre}</strong>
+                      </span>
+                      <div className="flex items-center gap-3">
+                        <span className="text-muted-foreground">
+                          Naturales: <strong className="text-foreground">{daysCalc.dias_totales}d</strong>
+                        </span>
+                        <span className="text-amber-400 font-semibold">
+                          Descansos exentos: {daysCalc.dias_descanso}d
+                        </span>
+                        {daysCalc.dias_festivos > 0 && (
+                          <span className="text-indigo-400 font-semibold">
+                            Festivos: {daysCalc.dias_festivos}d
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {formTipo === 'vacaciones' && daysCalc.saldo_vacaciones_disponible !== undefined && (
+                      <div className="flex items-center justify-between p-2 rounded-lg bg-card/60 border border-border/60 text-[11px]">
+                        <span className="text-muted-foreground">
+                          Saldo disponible actual:{' '}
+                          <strong className="text-foreground font-mono">
+                            {daysCalc.saldo_vacaciones_disponible} d
+                          </strong>
+                        </span>
+                        <span className="text-muted-foreground">
+                          Saldo restante estimado:{' '}
+                          <strong
+                            className={
+                              (daysCalc.saldo_restante_estimado ?? 0) < 0
+                                ? 'text-rose-400 font-bold font-mono'
+                                : 'text-emerald-400 font-bold font-mono'
+                            }
+                          >
+                            {daysCalc.saldo_restante_estimado} d
+                          </strong>
+                        </span>
+                      </div>
+                    )}
+
+                    {(daysCalc.saldo_restante_estimado ?? 0) < 0 && formTipo === 'vacaciones' && (
+                      <div className="p-2 rounded border border-rose-500/40 bg-rose-500/10 text-rose-300 text-[11px] flex items-center gap-1.5">
+                        <AlertTriangle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+                        <span>
+                          ¡Atención! La solicitud requiere {daysCalc.dias_efectivos} días hábiles pero el saldo disponible es de {daysCalc.saldo_vacaciones_disponible} días.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Motivo de justificación */}
@@ -813,7 +921,7 @@ export const IncidentsManager: React.FC = () => {
                 </label>
                 <input
                   type="text"
-                  placeholder="Ej. Accidente en trayecto, Permiso por paternidad, Vacaciones LFT..."
+                  placeholder="Ej. Accidente en trayecto, Permiso por paternidad, Vacaciones..."
                   value={formMotivo}
                   onChange={e => setFormMotivo(e.target.value)}
                   required

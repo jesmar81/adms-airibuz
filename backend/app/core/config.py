@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Optional
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -50,6 +51,29 @@ class Settings(BaseSettings):
     # Usuario Administrador Inicial
     INITIAL_ADMIN_EMAIL: str = Field(default="admin@empresa.com", description="Email del admin inicial")
     INITIAL_ADMIN_PASSWORD: str = Field(default="PasswordSeguro123!", description="Password del admin inicial")
+    # Control de Asistencia y Checadas
+    ATTENDANCE_DEBOUNCE_SECONDS: int = Field(
+        default=60,
+        description="Umbral en segundos para descartar checadas duplicadas o rebotes biométricos consecutivos (AUD-001)",
+    )
+
+    # Límites y Reglas de Horas Extra (AUD-004)
+    OVERTIME_MAX_DAILY_DOUBLES: Decimal = Field(
+        default=Decimal("3.00"),
+        description="Límite máximo de horas extra dobles permitidas por día laboral",
+    )
+    OVERTIME_MAX_WEEKLY_DOUBLES: Decimal = Field(
+        default=Decimal("9.00"),
+        description="Límite máximo acumulado de horas extra dobles permitidas por semana laboral",
+    )
+
+    # Sellado de tiempo RFC 3161 del registro electrónico de jornada (solo se envía un hash SHA-256)
+    TSA_URLS: str = Field(
+        default="https://freetsa.org/tsr,http://timestamp.digicert.com",
+        description="Autoridades de sellado de tiempo RFC 3161, separadas por coma (se usa la primera que responda)",
+    )
+    INTEGRITY_SEAL_HOUR: int = Field(default=0, description="Hora local (0-23) del sello diario de la bitácora")
+    INTEGRITY_SEAL_MINUTE: int = Field(default=20, description="Minuto del sello diario de la bitácora")
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -71,3 +71,9 @@ dist-ssr/
 *.swo
 *~
 .DS_Store
+.playwright-mcp/
+*.tsbuildinfo
+*celerybeat-schedule*
+
+# Respaldos locales de base de datos (contienen datos personales)
+backups/

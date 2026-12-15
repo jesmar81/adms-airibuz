@@ -55,3 +55,18 @@ export async function deleteIncident(incidentId: string): Promise<{ success: boo
     method: 'DELETE',
   });
 }
+
+export async function calculateIncidentDays(
+  biometricUserId: string,
+  fechaInicio: string,
+  fechaFin: string,
+  tipoIncidencia: string = 'vacaciones'
+): Promise<import('../types').IncidentDaysCalculationResponse> {
+  const query = new URLSearchParams({
+    biometric_user_id: biometricUserId,
+    fecha_inicio: fechaInicio,
+    fecha_fin: fechaFin,
+    tipo_incidencia: tipoIncidencia,
+  });
+  return apiClient<import('../types').IncidentDaysCalculationResponse>(`/incidents/calculate-days?${query.toString()}`);
+}

@@ -14,11 +14,31 @@ export class ApiError extends Error {
   }
 }
 
+export function getAuthToken(): string | null {
+  return localStorage.getItem('adms_jwt_token') || localStorage.getItem('token');
+}
+
+export function triggerFileDownload(blob: Blob, filename: string): void {
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.style.display = 'none';
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    window.URL.revokeObjectURL(url);
+    if (a.parentNode) {
+      a.parentNode.removeChild(a);
+    }
+  }, 1000);
+}
+
 export async function apiClient<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const token = localStorage.getItem('adms_jwt_token');
+  const token = getAuthToken();
 
   const headers = new Headers(options.headers || {});
   headers.set('Content-Type', 'application/json');
@@ -38,32 +58,9 @@ export async function apiClient<T>(
 
     if (!res.ok) {
       if (res.status === 401) {
-        // Token expirado o inválido: intentar renovación transparente una vez
         localStorage.removeItem('adms_jwt_token');
-        try {
-          const authRes = await fetch('/api/v1/auth/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ username: 'admin@empresa.com', password: 'PasswordSeguro123!' }),
-          });
-          if (authRes.ok) {
-            const authData = await authRes.json();
-            if (authData?.access_token) {
-              localStorage.setItem('adms_jwt_token', authData.access_token);
-              headers.set('Authorization', `Bearer ${authData.access_token}`);
-              const retryRes = await fetch(url, { ...options, headers });
-              if (retryRes.ok) {
-                const retryType = retryRes.headers.get('content-type');
-                if (retryType && retryType.includes('application/json')) {
-                  return (await retryRes.json()) as T;
-                }
-                return {} as T;
-              }
-            }
-          }
-        } catch {
-          // Si la autorenovación falla, continuar con el error 401 estándar
-        }
+        localStorage.removeItem('adms_auth_user');
+        window.dispatchEvent(new CustomEvent('adms:unauthorized'));
       }
       let errData;
       try {
@@ -88,3 +85,47 @@ export async function apiClient<T>(
     throw new ApiError('No se pudo conectar al servidor ADMS', 503, err);
   }
 }
+
+export async function apiDownloadBlob(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<Blob> {
+  const token = getAuthToken();
+
+  const headers = new Headers(options.headers || {});
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const url = endpoint.startsWith('http') ? endpoint : `${API_BASE_URL}${endpoint}`;
+
+  try {
+    const res = await fetch(url, {
+      ...options,
+      headers,
+    });
+
+    if (!res.ok) {
+      if (res.status === 401) {
+        localStorage.removeItem('adms_jwt_token');
+        localStorage.removeItem('adms_auth_user');
+        window.dispatchEvent(new CustomEvent('adms:unauthorized'));
+      }
+      let errData;
+      try {
+        errData = await res.json();
+      } catch {
+        errData = { detail: res.statusText };
+      }
+      throw new ApiError(errData.detail || errData.title || `Error ${res.status}`, res.status, errData);
+    }
+
+    return await res.blob();
+  } catch (err) {
+    if (err instanceof ApiError) {
+      throw err;
+    }
+    throw new ApiError('No se pudo conectar al servidor ADMS', 503, err);
+  }
+}
+

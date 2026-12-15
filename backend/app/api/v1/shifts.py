@@ -40,22 +40,8 @@ async def list_shifts(
             )
         )
         assigned_count = (await db.execute(count_stmt)).scalar() or 0
-        resp = ShiftResponse(
-            id=s.id,
-            nombre=s.nombre,
-            hora_entrada=s.hora_entrada,
-            hora_salida=s.hora_salida,
-            tolerancia_minutos=s.tolerancia_minutos,
-            retardo_mayor_minutos=s.retardo_mayor_minutos,
-            dias_laborales=s.dias_laborales,
-            is_active=s.is_active,
-            hora_inicio_comida=s.hora_inicio_comida,
-            hora_fin_comida=s.hora_fin_comida,
-            minutos_comida=s.minutos_comida,
-            salida_automatica=s.salida_automatica,
-            assigned_employees_count=assigned_count,
-            created_at=s.created_at,
-            updated_at=s.updated_at,
+        resp = ShiftResponse.model_validate(s, from_attributes=True).model_copy(
+            update={"assigned_employees_count": assigned_count}
         )
         results.append(resp)
 
@@ -80,7 +66,8 @@ async def create_shift(
         is_active=payload.is_active,
         hora_inicio_comida=payload.hora_inicio_comida,
         hora_fin_comida=payload.hora_fin_comida,
-        minutos_comida=payload.minutos_comida or 60,
+        minutos_comida=payload.minutos_comida if payload.minutos_comida is not None else 60,
+        comida_descontable=True if payload.comida_descontable is None else payload.comida_descontable,
         salida_automatica=payload.salida_automatica or False,
         hora_inicio_picnic=payload.hora_inicio_picnic,
         hora_fin_picnic=payload.hora_fin_picnic,

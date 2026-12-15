@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { CalendarClock, Plus, UserCheck, ShieldAlert, Sparkles, Calendar, Clock, Utensils, LogOut, Coffee } from 'lucide-react';
 import { ShiftTable } from '@/components/shifts/ShiftTable';
 import { ShiftFormModal } from '@/components/shifts/ShiftFormModal';
+import { ShiftDaySchedulesModal } from '@/components/shifts/ShiftDaySchedulesModal';
+import { LaborCompliancePanel } from '@/components/shifts/LaborCompliancePanel';
 import { ShiftAssignModal } from '@/components/shifts/ShiftAssignModal';
 import { HolidayManager } from '@/components/shifts/HolidayManager';
 import { OvertimeManager } from '@/components/shifts/OvertimeManager';
@@ -19,6 +21,7 @@ export const SchedulesPage: React.FC = () => {
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [shiftToEdit, setShiftToEdit] = useState<Shift | null>(null);
   const [isAssignOpen, setIsAssignOpen] = useState(false);
+  const [daysShift, setDaysShift] = useState<Shift | null>(null);
 
   const loadData = async () => {
     try {
@@ -152,7 +155,8 @@ export const SchedulesPage: React.FC = () => {
           </div>
 
           {/* Shifts Table */}
-          <ShiftTable shifts={shifts} onEdit={handleEditShift} />
+          <LaborCompliancePanel refreshKey={shifts} />
+          <ShiftTable shifts={shifts} onEdit={handleEditShift} onEditDays={s => setDaysShift(s)} />
         </TabsContent>
 
         {/* Tab 2: Excepciones de Comida & Picnic */}
@@ -180,6 +184,13 @@ export const SchedulesPage: React.FC = () => {
         }}
         onSuccess={loadData}
         shiftToEdit={shiftToEdit}
+      />
+
+      <ShiftDaySchedulesModal
+        open={daysShift !== null}
+        shift={daysShift}
+        onOpenChange={o => !o && setDaysShift(null)}
+        onSaved={loadData}
       />
 
       <ShiftAssignModal

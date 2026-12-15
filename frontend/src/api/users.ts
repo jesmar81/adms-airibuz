@@ -1,4 +1,4 @@
-import { apiClient } from './client';
+import { apiClient, apiDownloadBlob } from './client';
 import type { BiometricUser } from '@/types';
 
 export async function getUsers(params?: { search?: string; device_id?: string }): Promise<{ total: number; items: BiometricUser[] }> {
@@ -57,5 +57,16 @@ export async function enrollFingerprint(
       retry: 3,
       overwrite: 1,
     }),
+  });
+}
+
+export async function downloadUserImportTemplate(): Promise<Blob> {
+  return await apiDownloadBlob('/users/import/template');
+}
+
+export async function importUsers(data: import('@/types').UserImportRequest): Promise<import('@/types').UserImportResponse> {
+  return await apiClient<import('@/types').UserImportResponse>('/users/import', {
+    method: 'POST',
+    body: JSON.stringify(data),
   });
 }

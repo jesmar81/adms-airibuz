@@ -275,7 +275,9 @@ async def test_summary_calculator_deductible_and_exempt_pauses():
             captured_insert_stmt = stmt
             return mock_result
 
-        if "holiday" in stmt_str.lower():
+        if "from attendance_adjustments" in stmt_str.lower() or "from shift_day_schedules" in stmt_str.lower():
+            mock_result.scalars.return_value.all.return_value = []
+        elif "holiday" in stmt_str.lower():
             mock_result.scalar_one_or_none.return_value = None
         elif "biometric_users" in stmt_str.lower():
             mock_result.scalars.return_value.all.return_value = [mock_user]

@@ -1,4 +1,4 @@
-import { apiClient } from './client';
+import { apiClient, triggerFileDownload } from './client';
 import type { AttendanceSummary, SummaryStatus } from '@/types';
 
 export async function getSummaries(params?: {
@@ -67,11 +67,5 @@ export function exportSummariesCSV(items: AttendanceSummary[], filename = 'repor
 
   const csvContent = '\uFEFF' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.setAttribute('href', url);
-  link.setAttribute('download', filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
+  triggerFileDownload(blob, filename);
 }

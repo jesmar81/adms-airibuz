@@ -11,6 +11,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { getHolidays, createHoliday, updateHoliday, deleteHoliday, seedMexicanHolidays } from '@/api/holidays';
 import type { Holiday, HolidayType } from '@/types';
@@ -378,30 +379,36 @@ export const HolidayManager: React.FC = () => {
               </div>
             </div>
 
-            <div className="rounded-lg border border-border p-3 space-y-2 bg-muted/20">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
+            <div className="rounded-lg border border-border p-3 space-y-3 bg-muted/20">
+              <div className="flex items-center justify-between">
+                <div className="space-y-0.5">
+                  <span className="text-xs font-semibold text-foreground block">
+                    Con Goce de Sueldo
+                  </span>
+                  <span className="text-[11px] text-muted-foreground block">
+                    Se computa y paga como jornada normal trabajada.
+                  </span>
+                </div>
+                <Switch
                   checked={conGoceSueldo}
-                  onChange={e => setConGoceSueldo(e.target.checked)}
-                  className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
+                  onCheckedChange={setConGoceSueldo}
                 />
-                <span className="text-xs font-semibold text-foreground">
-                  Con Goce de Sueldo (Se paga como jornada normal trabajada)
-                </span>
-              </label>
+              </div>
 
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
+              <div className="flex items-center justify-between pt-2 border-t border-border/40">
+                <div className="space-y-0.5">
+                  <span className="text-xs font-semibold text-foreground block">
+                    Requiere Checada Manual en el Reloj
+                  </span>
+                  <span className="text-[11px] text-muted-foreground block">
+                    Exige asistencia física registrada en terminal biométrica.
+                  </span>
+                </div>
+                <Switch
                   checked={requiereChecada}
-                  onChange={e => setRequiereChecada(e.target.checked)}
-                  className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
+                  onCheckedChange={setRequiereChecada}
                 />
-                <span className="text-xs font-semibold text-foreground">
-                  Requiere Checada Manual en el Reloj
-                </span>
-              </label>
+              </div>
             </div>
 
             <div>
