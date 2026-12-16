@@ -164,6 +164,10 @@ Comandos vía respuesta a `GET /iclock/getrequest`: una línea `C:<ID>:<CMD>`, e
 - `C:103:REBOOT` / `C:107:REBOOT` → `ID=10x&Return=0&CMD=REBOOT`, el equipo reinicia solo (con retardo ~1-3 min) y re-hace handshake.
 - Header `Date` solo no sincroniza. Lo que sí funcionó: handshake con opciones completas incluyendo `TimeZone=-06:00` → tras reboot, checada `27 2026-09-15 15:37:58` con hora local correcta (antes sellaba +14h por default `+8` Beijing). Sin opción de zona en el menú del equipo, esta es la vía.
 - Reloj pierde la hora en cada reinicio (pila RTC muerta): vuelve a 1970 y hay que re-fijarla (manual o vía handshake+reboot).
+- **SINCRONIZAR HORA — VERIFICADO 2026-12-15:** `C:<ID>:SET OPTIONS DateTime=<empaquetado>` → `ID=77&Return=0&CMD=SET OPTIONS` y la siguiente checada salió con la hora correcta (`27 2026-12-15 17:10:57`, antes sellaba 1970).
+  - El valor es la hora LOCAL en formato interno ZKTeco: `((año%100)*12*31 + (mes-1)*31 + (día-1))*86400 + hora*3600 + min*60 + seg`. Ej.: `866394473` = 2026-12-15 17:07:53.
+  - NO sirve: segundos Unix (`SET OPTIONS DateTime=1790112322`, probado 2026-09-22): responde Return=0 pero las checadas siguieron en 1970. `SET TIME` tampoco.
+  - El servidor la envía sola: al handshake, al recibir una checada con fecha imposible y cada 24 h (`app/services/clock_sync.py`). La hora se calcula al despachar, no al encolar.
 
 - Alta verificada PIN=268 (Alma Natalia Arredondo Villegas, nombre completo de 31 chars guardado sin truncar):
   `C:108:DATA UPDATE USERINFO PIN=268	Name=... 	Pri=0	Passwd=	Card=	Grp=1	TZ=0001000000000000` → `ID=108&Return=0&CMD=DATA`

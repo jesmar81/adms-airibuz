@@ -11,7 +11,7 @@ from app.services.schedule_resolver import resolve_shift_for_day, sync_shift_sum
 
 def make_shift(entrada=time(8, 0), salida=time(17, 0), dias=(1, 2, 3, 4, 5), tolerancia=10, retardo_mayor=30,
                comida=60, comida_descontable=True, descanso=0, descanso_descontable=False,
-               salida_automatica=False, nombre="Turno Prueba"):
+               salida_automatica=False, nombre="Turno Prueba", comida_ventana=None):
     """Devuelve (Shift, filas de horario por día) con el mismo horario en todos los `dias`."""
     shift = Shift(id=uuid.uuid4(), nombre=nombre, hora_entrada=entrada, hora_salida=salida,
                   tolerancia_minutos=tolerancia, retardo_mayor_minutos=retardo_mayor,
@@ -19,6 +19,8 @@ def make_shift(entrada=time(8, 0), salida=time(17, 0), dias=(1, 2, 3, 4, 5), tol
     rows = [
         ShiftDaySchedule(id=uuid.uuid4(), shift_id=shift.id, dia_semana=d, hora_entrada=entrada, hora_salida=salida,
                          minutos_comida=comida, comida_descontable=comida_descontable,
+                         hora_inicio_comida=comida_ventana[0] if comida_ventana else None,
+                         hora_fin_comida=comida_ventana[1] if comida_ventana else None,
                          minutos_descanso=descanso, descanso_descontable=descanso_descontable)
         for d in dias
     ]

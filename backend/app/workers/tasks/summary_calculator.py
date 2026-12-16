@@ -187,7 +187,10 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
             notes = calc_res.notes
 
             # Detección de posible tiempo extra: salida posterior al fin de turno + tolerancia (mín. 15 min)
-            if shift and calc_res.salida and not calc_res.salida_automatica_aplicada:
+            # Solo en días laborales: el descanso o festivo trabajado ya se paga completo con su
+            # propio concepto (DESCANSO_LABORADO / FESTIVO_LABORADO); contarlo además como extra lo pagaría doble.
+            es_dia_laboral = bool(shift) and target_date.isoweekday() in (shift.dias_laborales or []) and holiday is None
+            if es_dia_laboral and calc_res.salida and not calc_res.salida_automatica_aplicada:
                 cruza_medianoche = bool(shift.hora_salida <= shift.hora_entrada)
                 fecha_salida_prog = target_date + timedelta(days=1) if cruza_medianoche else target_date
                 shift_salida_dt = datetime.combine(fecha_salida_prog, shift.hora_salida).replace(tzinfo=mx_tz)

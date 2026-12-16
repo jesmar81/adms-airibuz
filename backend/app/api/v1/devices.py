@@ -110,9 +110,13 @@ async def send_device_command(
 
     cmd_type_upper = payload.command_type.strip().upper()
     if cmd_type_upper in ["SYNC_TIME", "SET_TIME", "SET TIME", "SYNCTIME"]:
-        epoch = int(datetime.now(timezone.utc).timestamp())
-        cmd_text = f"SET OPTIONS DateTime={epoch}"
-    elif payload.custom_params:
+        # Formato empaquetado de ZKTeco; la hora exacta se escribe al despachar (app.services.clock_sync).
+        from app.services.clock_sync import queue_time_sync
+        new_cmd = await queue_time_sync(db, device.id)
+        await db.commit()
+        await db.refresh(new_cmd)
+        return new_cmd
+    if payload.custom_params:
         cmd_text = f"{payload.command_type.strip()} {payload.custom_params.strip()}"
     elif payload.custom_cmd:
         cmd_text = payload.custom_cmd.strip()
