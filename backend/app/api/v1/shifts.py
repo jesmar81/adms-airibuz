@@ -11,6 +11,7 @@ from app.models.user import BiometricUser
 from app.schemas.auth import UserProfile
 from app.schemas.labor import DayScheduleOut
 from app.schemas.shift import ShiftCreate, ShiftResponse, ShiftUpdate, UserShiftAssign
+from app.core.hoy import hoy_mx
 
 router = APIRouter(prefix="/shifts", tags=["Turnos y Horarios"])
 
@@ -21,7 +22,7 @@ async def _shift_response(db: AsyncSession, s: Shift) -> ShiftResponse:
     from app.models.shift_day_schedule import ShiftDaySchedule
     from app.services.schedule_resolver import shift_to_day_schedules
 
-    today = dt_date.today()
+    today = hoy_mx()
     assigned = (await db.execute(
         select(func.count(func.distinct(UserShift.biometric_user_id)))
         .join(BiometricUser, BiometricUser.id == UserShift.biometric_user_id)

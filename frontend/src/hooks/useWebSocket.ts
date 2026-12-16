@@ -8,6 +8,8 @@ interface UseWebSocketOptions {
   onMessage?: (event: WebSocketEvent) => void;
   autoReconnect?: boolean;
   reconnectInterval?: number;
+  /** Solo conecta con sesión iniciada (el servidor rechaza conexiones sin token vigente). */
+  enabled?: boolean;
 }
 
 export function useWebSocket({
@@ -15,11 +17,13 @@ export function useWebSocket({
   onMessage,
   autoReconnect = true,
   reconnectInterval = 3000,
+  enabled = true,
 }: UseWebSocketOptions = {}) {
   const [status, setStatus] = useState<WSConnectionStatus>('connecting');
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<number | null>(null);
   const onMessageRef = useRef(onMessage);
+  const stoppedRef = useRef(false);
 
   useEffect(() => {
     onMessageRef.current = onMessage;
@@ -57,10 +61,11 @@ export function useWebSocket({
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (ev) => {
         setStatus('disconnected');
         wsRef.current = null;
-        if (autoReconnect) {
+        // 1008: el servidor rechazó la sesión (vencida o inválida); reintentar no sirve.
+        if (autoReconnect && !stoppedRef.current && ev.code !== 1008) {
           reconnectTimeoutRef.current = window.setTimeout(() => {
             connect();
           }, reconnectInterval);
@@ -77,8 +82,14 @@ export function useWebSocket({
   }, [url, autoReconnect, reconnectInterval]);
 
   useEffect(() => {
+    if (!enabled) {
+      setStatus('disconnected');
+      return;
+    }
+    stoppedRef.current = false;
     connect();
     return () => {
+      stoppedRef.current = true;
       if (reconnectTimeoutRef.current) {
         window.clearTimeout(reconnectTimeoutRef.current);
       }
@@ -86,7 +97,7 @@ export function useWebSocket({
         wsRef.current.close();
       }
     };
-  }, [connect]);
+  }, [connect, enabled]);
 
   const sendMessage = useCallback((msg: any) => {
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {

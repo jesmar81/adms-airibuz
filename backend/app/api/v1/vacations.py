@@ -30,6 +30,7 @@ from app.services.vacation_service import (
     calculate_seniority,
 )
 from app.workers.tasks.summary_calculator import calculate_daily_summary_async
+from app.core.hoy import hoy_mx
 
 router = APIRouter(prefix="/vacations", tags=["Control de Vacaciones Enterprise"])
 
@@ -268,7 +269,7 @@ async def import_vacation_balances(
             continue
 
         emp_name = target_user.name or target_user.nombre_reloj or f"PIN {target_user.pin}"
-        ref_corte = item.fecha_corte or payload.fecha_corte_default or date.today()
+        ref_corte = item.fecha_corte or payload.fecha_corte_default or hoy_mx()
         hire_date = target_user.fecha_alta or (target_user.created_at.date() if target_user.created_at else ref_corte)
         years, _, _ = calculate_seniority(hire_date, ref_corte)
         dias_totales_derecho = sum(get_vacation_entitlement_by_years(y) for y in range(1, years + 1))

@@ -84,7 +84,75 @@ def test_missing_return_from_lunch_needs_review():
 
 def test_left_for_lunch_and_never_came_back():
     r = dia([p(8, 0), p(14, 5)])
-    assert r.status != SummaryStatus.PENDIENTE_REVISION
+    # Queda pendiente hasta que alguien confirme "Terminar jornada" o registre el regreso.
+    assert r.status == SummaryStatus.PENDIENTE_REVISION and r.tipo_incidencia == "sin_regreso_pausa"
     # 14:00-14:05 ya era su comida (no se paga): 360 laborados + 150 no laborados = 510 programados
     assert (r.minutos_laborados, r.minutos_no_laborados) == (360, 150)
     assert "no regresó" in r.notes
+
+
+def test_end_of_day_confirmed_at_lunch_is_not_pending():
+    # Ajuste "Terminar jornada" aprobado: la salida a comer se define como salida.
+    fin = AttendanceLog(pin="1", punch_time=T(14, 5), status=1, is_manual=True, manual_reason="Permiso de salida")
+    r = dia([p(8, 0), fin])
+    assert r.status != SummaryStatus.PENDIENTE_REVISION
+    assert (r.minutos_laborados, r.minutos_no_laborados) == (360, 150)
+    assert "Fin de jornada definido por ajuste: Permiso de salida" in r.notes
+
+
+def test_end_of_day_confirmed_after_morning_break():
+    fin = AttendanceLog(pin="1", punch_time=T(10, 0), status=1, is_manual=True, manual_reason="Decidió no regresar")
+    r = dia([p(8, 0), fin])
+    assert r.status != SummaryStatus.PENDIENTE_REVISION
+    # 08:00-10:00 = 120 laborados; 10:00-17:30 menos la comida 14-15 = 390 no laborados
+    assert (r.minutos_laborados, r.minutos_no_laborados) == (120, 390)
+    assert r.minutos_laborados + r.minutos_no_laborados == 510
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("solicitado", [False, True])
+async def test_live_report_keeps_no_return_after_shift_end(monkeypatch, solicitado):
+    """Salió a comer a las 14:05 y no volvió: a las 18:00 sigue 'no ha regresado' (no 'ya salió')."""
+    import uuid
+    from unittest.mock import MagicMock
+    from app.services import live_status as ls
+
+    punches = [AttendanceLog(id=uuid.uuid4(), pin="1", punch_time=T(8, 0), status=0, is_manual=False),
+               AttendanceLog(id=uuid.uuid4(), pin="1", punch_time=T(14, 5), status=0, is_manual=False)]
+
+    async def fake_load(db, pin, fecha, v):
+        return punches, None, None
+    monkeypatch.setattr(ls, "load_day_punches", fake_load)
+
+    class S:
+        async def execute(self, stmt):
+            m = MagicMock()
+            m.scalars.return_value.all.return_value = []
+            m.first.return_value = ("id",) if solicitado and "attendance_adjustments" in str(stmt) else None
+            return m
+
+    shift, rows = make_shift(salida=time(17, 30), comida=60, comida_ventana=(time(14), time(15)))
+    u = N(id=uuid.uuid4(), pin="1", nombre_completo="Prueba")
+    r = await ls._estado_trabajador(S(), u, D, view(shift, rows, D), T(18, 0), 60)
+    assert r["estado"] == "no_ha_regresado"
+    assert (r["pausa_actual"]["tipo"], r["pausa_actual"]["salida"], r["pausa_actual"]["exceso"]) == ("comida", "14:05", 175)
+    assert r["pausa_actual"]["fin_jornada_por_aprobar"] is solicitado
+
+
+@pytest.mark.parametrize("con_goce,no_laborados,permiso", [(False, 150, 0), (True, 0, 150)])
+def test_end_of_day_with_paid_or_unpaid_permit(con_goce, no_laborados, permiso):
+    fin = AttendanceLog(pin="1", punch_time=T(14, 5), status=1, is_manual=True, manual_reason="Terminar jornada: permiso")
+    fin.permiso_con_goce = con_goce
+    r = dia([p(8, 0), fin])
+    assert r.status != SummaryStatus.PENDIENTE_REVISION
+    # 360 trabajados; las 150 restantes (14:05-17:30 sin la comida) se descuentan o se pagan como permiso
+    assert (r.minutos_laborados, r.minutos_no_laborados, r.minutos_permiso_con_goce) == (360, no_laborados, permiso)
+    assert r.minutos_laborados + r.minutos_no_laborados + r.minutos_permiso_con_goce == 510
+
+
+def test_paid_permit_minutes_go_to_payroll_without_discount():
+    from app.services.prenomina import incidencias_from_days
+    concepts = {c: {"nombre": c, "tipo": t, "unidad": "minutos", "activo": True}
+                for c, t in (("TIEMPO_NO_LABORADO", "deduccion"), ("PERMISO_CON_GOCE_MINUTOS", "informativo"))}
+    dias = [{"fecha": "2026-12-14", "estatus": "normal", "minutos_no_laborados": 0, "minutos_permiso_con_goce": 150}]
+    assert [(i["concepto"], i["cantidad"]) for i in incidencias_from_days(dias, concepts)] == [("PERMISO_CON_GOCE_MINUTOS", 150)]

@@ -29,6 +29,7 @@ from app.schemas.user import (
     UserImportResultItem,
     UserImportRow,
 )
+from app.core.hoy import hoy_mx
 
 router = APIRouter(prefix="/users", tags=["Personal y Enrolamiento"])
 
@@ -126,7 +127,7 @@ async def list_users(
 
     items = []
     from datetime import date as dt_date
-    today = dt_date.today()
+    today = hoy_mx()
 
     for u in users:
         enrolled_fids = [f.fid for f in u.fingerprints]
@@ -736,7 +737,7 @@ async def import_users(
         else:
             full_name = f"COLABORADOR {pin}"
 
-        f_alta = parse_flexible_date(row.fecha_alta) or date.today()
+        f_alta = parse_flexible_date(row.fecha_alta) or hoy_mx()
         f_nac = parse_flexible_date(row.fecha_nacimiento)
 
         # Buscar turno asociado si se especificó

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Download, FileText, FileSpreadsheet } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { exportSummariesCSV } from '@/api/reports';
 import type { AttendanceSummary } from '@/types';
@@ -14,13 +14,8 @@ export const ExportButtons: React.FC<ExportButtonsProps> = ({
   filenamePrefix = 'asistencia_adms',
 }) => {
   const handleExportCSV = () => {
-    const filename = `${filenamePrefix}_${new Date().toISOString().substring(0, 10)}.csv`;
-    exportSummariesCSV(data, filename);
-  };
-
-  const handleExportExcel = () => {
-    // For Excel export, we provide standard CSV with BOM formatted for Excel
-    const filename = `${filenamePrefix}_${new Date().toISOString().substring(0, 10)}.csv`;
+    // Fecha local (México), no UTC: de noche toISOString() ya da la fecha de mañana.
+    const filename = `${filenamePrefix}_${new Date().toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' })}.csv`;
     exportSummariesCSV(data, filename);
   };
 
@@ -37,15 +32,6 @@ export const ExportButtons: React.FC<ExportButtonsProps> = ({
         Exportar CSV
       </Button>
 
-      <Button
-        size="sm"
-        onClick={handleExportExcel}
-        disabled={data.length === 0}
-        className="h-8 text-xs bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm flex items-center gap-1.5"
-      >
-        <FileSpreadsheet className="h-3.5 w-3.5" />
-        Exportar Nómina Excel
-      </Button>
     </div>
   );
 };

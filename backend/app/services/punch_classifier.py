@@ -21,7 +21,7 @@ En modo EN VIVO (`ahora`), los eventos que todavía no llegan a su hora no cuent
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import combinations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -202,3 +202,23 @@ def _costo(asign: Dict[int, int], resto, eventos: List[Evento], n: int, ahora) -
     if salida_j not in asign.values() and (ahora is None or eventos[salida_j].hora <= ahora):
         costo += COSTO_FALTA_SALIDA
     return costo
+
+
+def sin_regreso(c: Clasificacion, pausas: Sequence[PausaProgramada], prog_salida: datetime) -> Optional[Tuple[str, Any]]:
+    """
+    (pausa, checada) si el trabajador salió a una pausa y ya no volvió a checar. No aplica si una
+    persona definió esa checada como salida (botón "Terminar jornada": permiso o decidió no regresar).
+    """
+    abiertas = [pr for pr in c.pausas if pr.salida is not None and pr.regreso is None]
+    if c.salida is None:
+        if abiertas:
+            ultima = max(abiertas, key=lambda pr: pr.salida.punch_time)
+            return ultima.nombre, ultima.salida
+        return None
+    if any(pr.salida or pr.regreso for pr in c.pausas) or _tipo_definido(c.salida) == SALIDA:
+        return None
+    sp = c.salida.punch_time
+    en = next((pp for pp in pausas if pp.inicio - timedelta(minutes=15) <= sp <= pp.fin), None)
+    if en is not None and sp < prog_salida:
+        return en.nombre, c.salida
+    return None

@@ -54,11 +54,13 @@ async def _insert_log(c, pin="T-1", status=0, operator=None):
 
 
 async def _expect_immutable(c, sql, *args):
+    """Lo rechaza el trigger de inmutabilidad o, antes, la falta de permiso del rol de la aplicación."""
     import asyncpg
-    with pytest.raises(asyncpg.exceptions.RaiseError) as exc:
+    with pytest.raises((asyncpg.exceptions.RaiseError, asyncpg.exceptions.InsufficientPrivilegeError)) as exc:
         async with c.transaction():  # savepoint
             await c.execute(sql, *args)
-    assert "REGISTRO-INMUTABLE" in str(exc.value)
+    if isinstance(exc.value, asyncpg.exceptions.RaiseError):
+        assert "REGISTRO-INMUTABLE" in str(exc.value)
 
 
 @pytest.mark.asyncio
@@ -89,7 +91,7 @@ async def test_attendance_cannot_be_modified_or_deleted(conn):
     async with conn.transaction():
         await conn.execute("UPDATE attendance_logs SET processed = true WHERE id=$1", lid)
     import asyncpg
-    with pytest.raises(asyncpg.exceptions.RaiseError):
+    with pytest.raises((asyncpg.exceptions.RaiseError, asyncpg.exceptions.InsufficientPrivilegeError)):
         async with conn.transaction():
             await conn.execute("DELETE FROM attendance_logs WHERE id=$1", lid)
 
@@ -164,3 +166,28 @@ def test_verify_chain_detects_tampering_offline():
     forged[1].payload_hash = sha256_hex(forged[1].canonical)
     forged[1].entry_hash = compute_entry_hash(2, "x", None, "insert", forged[1].payload_hash, forged[1].prev_hash, t)
     assert "CADENA_ROTA" in {x["codigo"] for x in verify_chain(forged, GENESIS_PREV_HASH, 1).errors}
+
+
+@pytest.mark.asyncio
+async def test_app_role_cannot_bypass_immutability(conn):
+    """Con el rol de la aplicación (sin privilegios) no se pueden apagar triggers ni escribir la bitácora a mano."""
+    import asyncpg
+    if await conn.fetchval("SELECT rolsuper FROM pg_roles WHERE rolname = current_user"):
+        pytest.skip("Conectado como superusuario: esta prueba es para el rol de la aplicación")
+    for sql in (
+        "ALTER TABLE attendance_logs DISABLE TRIGGER ALL",
+        "DROP TRIGGER trg_attendance_ledger ON attendance_logs",
+        "TRUNCATE attendance_logs",
+        "DELETE FROM attendance_logs WHERE false",
+        "INSERT INTO integrity_ledger (seq) VALUES (-1)",
+        "UPDATE integrity_ledger_head SET last_seq = last_seq",
+        "SELECT fn_ledger_append('x', NULL, 'insert', 'x', NULL)",
+        "SET session_replication_role = replica",
+        "CREATE TABLE intruso (id int)",
+    ):
+        with pytest.raises((asyncpg.exceptions.InsufficientPrivilegeError, asyncpg.exceptions.UndefinedObjectError)):
+            async with conn.transaction():
+                await conn.execute(sql)
+    # Lo normal sigue funcionando y deja su renglón encadenado en la bitácora.
+    lid = await _insert_log(conn)
+    assert await conn.fetchval("SELECT count(*) FROM integrity_ledger WHERE entity_id = $1", lid) == 1

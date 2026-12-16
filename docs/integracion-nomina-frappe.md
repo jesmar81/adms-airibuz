@@ -121,6 +121,7 @@ Además viene el catálogo `conceptos`. `clave_externa` es la clave que se captu
 | `PRIMA_DOMINICAL` | percepción | días | Domingo laborado. |
 | `DESCANSO_LABORADO` / `FESTIVO_LABORADO` | percepción | días | Arts. 73 y 75 de la LFT. |
 | `VACACIONES`, `PERMISO_CON_GOCE`, `FALTA_JUSTIFICADA`, `RETARDO` | informativo | días/eventos | No mueven dinero; sirven de soporte. |
+| `PERMISO_CON_GOCE_MINUTOS` | informativo | minutos | Parte del día cubierta por un permiso con goce ("Terminar jornada" con goce). Ya NO está en `TIEMPO_NO_LABORADO`: no la descuentes. |
 
 **Importante:** los descuentos y pagos se aplican **solo** con las incidencias; `prenomina.tiempos` es el detalle de la jornada para mostrarlo al trabajador.
 
@@ -130,7 +131,7 @@ Cada empleado trae `totales` (minutos programados, laborados, no laborados, extr
 
 - `fecha`, `dia_semana`, `turno`, `horario_programado` (`entrada`, `salida`, `tolerancia_minutos`)
 - `entrada`, `salida`, `checadas[]` (`hora`, `origen`: `dispositivo`/`manual`, `sentido`)
-- `minutos_programados`, `minutos_laborados`, `minutos_retardo`, `minutos_salida_anticipada`, `minutos_no_laborados`
+- `minutos_programados`, `minutos_laborados`, `minutos_retardo`, `minutos_salida_anticipada`, `minutos_no_laborados`, `minutos_permiso_con_goce`
 - `minutos_extra_autorizados`, `minutos_extra_dobles`, `minutos_extra_triples`
 - `estatus` (`normal`, `retardo`, `incidencia`, `falta`, `justificado`, `dia_libre`, `festivo`…), `tipo_incidencia`, `alertas_legales[]`
 

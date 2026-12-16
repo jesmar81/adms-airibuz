@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { fechaMx } from '@/lib/utils';
 import { CalendarClock, UserCheck } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -25,7 +26,7 @@ export const ShiftAssignModal: React.FC<ShiftAssignModalProps> = ({
 }) => {
   const [selectedUserId, setSelectedUserId] = useState(initialUserId || users[0]?.id || '');
   const [selectedShiftId, setSelectedShiftId] = useState(shifts[0]?.id || '');
-  const [startDate, setStartDate] = useState(new Date().toISOString().substring(0, 10));
+  const [startDate, setStartDate] = useState(fechaMx());
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {

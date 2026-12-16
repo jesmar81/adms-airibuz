@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Clock, Coffee, RefreshCw, UserX, Users, LogOut, ChevronDown, ChevronRight, Send } from 'lucide-react';
+import { AlertTriangle, Clock, Coffee, RefreshCw, UserX, Users, LogOut, ChevronDown, ChevronRight, Send, DoorOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   createAdjustment,
@@ -108,12 +108,94 @@ const AjusteForm: React.FC<{
   );
 };
 
+/** "Terminar jornada": la salida a la pausa se define como su salida del día (requiere aprobación). */
+const RAZONES_FIN = [
+  { label: 'Permiso con goce de sueldo', conGoce: true },
+  { label: 'Permiso sin goce de sueldo', conGoce: false },
+  { label: 'Decidió no regresar', conGoce: false },
+  { label: 'Otro motivo', conGoce: false },
+];
+
+const TerminarJornadaForm: React.FC<{
+  t: LiveTrabajador;
+  checada: LiveChecada;
+  onDone: (msg: string) => void;
+  onCancel: () => void;
+}> = ({ t, checada, onDone, onCancel }) => {
+  const [razon, setRazon] = useState(RAZONES_FIN[1]);
+  const [nota, setNota] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const enviar = async () => {
+    if (razon.label === 'Otro motivo' && nota.trim().length < 5) {
+      setErr('Escribe el motivo.');
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      await createAdjustment({
+        tipo_ajuste: 'editar',
+        attendance_log_id: checada.id,
+        pin: t.pin,
+        fecha_hora_ajuste: `${t.fecha}T${checada.hora}:00-06:00`,
+        sentido: 1,
+        motivo: `Terminar jornada: ${razon.label}${nota.trim() ? ` - ${nota.trim()}` : ''}`,
+        con_goce_sueldo: razon.conGoce,
+      });
+      onDone(
+        `Fin de jornada de ${t.nombre} a las ${checada.hora} solicitado (${razon.label.toLowerCase()}). Debe aprobarlo otra persona (admin); ` +
+          (razon.conGoce ? 'el resto del horario se paga y no se descuenta.' : 'el resto del horario se descuenta.'),
+      );
+    } catch (e: any) {
+      setErr(e?.data?.detail ? String(e.data.detail) : e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mt-2 rounded-lg border border-rose-500/30 bg-rose-500/5 p-2.5 space-y-2 text-xs">
+      <p>
+        Su jornada termina a las <span className="font-mono font-semibold">{checada.hora}</span> (cuando salió a {t.pausa_actual?.tipo}).
+        {razon.conGoce
+          ? ' El resto del horario se paga como permiso con goce (no se descuenta).'
+          : ' El resto del horario se descuenta como tiempo no laborado.'}
+      </p>
+      <div className="flex flex-wrap gap-3">
+        {RAZONES_FIN.map(r => (
+          <label key={r.label} className="flex items-center gap-1 cursor-pointer">
+            <input type="radio" checked={razon.label === r.label} onChange={() => setRazon(r)} /> {r.label}
+          </label>
+        ))}
+      </div>
+      <input
+        value={nota}
+        onChange={e => setNota(e.target.value)}
+        placeholder={razon.label === 'Otro motivo' ? 'Motivo' : 'Nota (opcional, ej. quién autorizó el permiso)'}
+        className="h-7 w-full rounded border border-input bg-card px-2"
+      />
+      {err && <p className="text-rose-300">{err}</p>}
+      <div className="flex gap-2">
+        <Button size="sm" className="h-6 px-2 text-[10px]" disabled={busy} onClick={enviar}>
+          <DoorOpen className="h-3 w-3 mr-1" /> Terminar jornada
+        </Button>
+        <Button size="sm" variant="ghost" className="h-6 px-2 text-[10px]" onClick={onCancel}>
+          Cancelar
+        </Button>
+      </div>
+    </div>
+  );
+};
+
 export const LiveStatusPanel: React.FC<{ refreshKey?: number; onMessage?: (m: string) => void }> = ({ refreshKey, onMessage }) => {
   const [data, setData] = useState<LiveStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [soloAlertas, setSoloAlertas] = useState(true);
   const [abierto, setAbierto] = useState<string | null>(null);
   const [form, setForm] = useState<{ pin: string; checada?: LiveChecada; tipo: number; hora: string } | null>(null);
+  const [finPin, setFinPin] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -157,7 +239,7 @@ export const LiveStatusPanel: React.FC<{ refreshKey?: number; onMessage?: (m: st
             <Users className="h-4 w-4 text-primary" /> Asistencia de hoy en vivo
           </h2>
           <p className="text-[11px] text-muted-foreground">
-            {data ? `Actualizado ${new Date(data.ahora).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}` : 'Cargando…'}
+            {data ? `Actualizado ${new Date(data.ahora).toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mexico_City' })}` : 'Cargando…'}
             {data?.festivo && ` · Día festivo: ${data.festivo}`}
             {' · '}se actualiza con cada checada y cada 30 s
           </p>
@@ -200,6 +282,9 @@ export const LiveStatusPanel: React.FC<{ refreshKey?: number; onMessage?: (m: st
         {lista.map(t => {
           const ui = ESTADO_UI[t.estado];
           const open = abierto === t.pin;
+          const pa = t.pausa_actual;
+          // Checada con la que salió a la pausa de la que no ha regresado.
+          const checadaPausa = pa ? [...t.checadas].reverse().find(c => c.id && c.hora === pa.salida) : undefined;
           return (
             <div key={t.pin} className="p-2.5 text-xs">
               <button className="w-full flex items-center justify-between gap-2 text-left" onClick={() => setAbierto(open ? null : t.pin)}>
@@ -212,7 +297,8 @@ export const LiveStatusPanel: React.FC<{ refreshKey?: number; onMessage?: (m: st
                   <span className="text-muted-foreground hidden sm:inline">
                     {t.estado === 'no_ha_llegado' && `entrada ${t.entrada_programada} · ${t.minutos_sin_llegar} min sin llegar`}
                     {t.estado === 'no_ha_regresado' && t.pausa_actual &&
-                      `salió a ${t.pausa_actual.tipo} ${t.pausa_actual.salida} · debía volver ${t.pausa_actual.debe_regresar} · +${t.pausa_actual.exceso} min`}
+                      `salió a ${t.pausa_actual.tipo} ${t.pausa_actual.salida} · debía volver ${t.pausa_actual.debe_regresar} · +${t.pausa_actual.exceso} min` +
+                        (t.pausa_actual.fin_jornada_por_aprobar ? ' · fin de jornada por aprobar' : '')}
                     {t.estado === 'en_pausa' && t.pausa_actual &&
                       `en ${t.pausa_actual.tipo} desde ${t.pausa_actual.salida} · vuelve ${t.pausa_actual.debe_regresar}`}
                     {t.estado === 'regreso_tarde' &&
@@ -261,6 +347,30 @@ export const LiveStatusPanel: React.FC<{ refreshKey?: number; onMessage?: (m: st
                       </div>
                     );
                   })}
+                  {pa && checadaPausa && (t.estado === 'no_ha_regresado' || t.estado === 'en_pausa') && (
+                    pa.fin_jornada_por_aprobar ? (
+                      <p className="text-sky-300">Fin de jornada a las {pa.salida} solicitado: falta que lo apruebe un admin.</p>
+                    ) : (
+                      <button
+                        className="text-[10px] font-semibold rounded border border-rose-500/40 px-2 py-0.5 text-rose-300 hover:bg-rose-500/10"
+                        onClick={() => setFinPin(t.pin)}
+                      >
+                        Terminar jornada (no regresa)
+                      </button>
+                    )
+                  )}
+                  {finPin === t.pin && checadaPausa && (
+                    <TerminarJornadaForm
+                      t={t}
+                      checada={checadaPausa}
+                      onCancel={() => setFinPin(null)}
+                      onDone={msg => {
+                        setFinPin(null);
+                        onMessage?.(msg);
+                        load();
+                      }}
+                    />
+                  )}
                   {(t.estado === 'no_ha_llegado' || t.estado === 'no_se_presento') && (
                     <button className="text-[10px] underline text-primary" onClick={() => setForm({ pin: t.pin, tipo: 0, hora: t.entrada_programada })}>
                       agregar entrada

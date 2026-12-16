@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Fingerprint, Lock, Mail, ShieldCheck, ArrowRight, Loader2, Sparkles } from 'lucide-react';
+import { Fingerprint, Lock, Mail, ShieldCheck, ArrowRight, Loader2 } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,18 +27,6 @@ export const LoginPage: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const handleDemoLogin = async () => {
-    setUsername('admin@empresa.com');
-    setPassword('PasswordSeguro123!');
-    setIsLoading(true);
-    setError('');
-    const res = await login('admin@empresa.com', 'PasswordSeguro123!');
-    if (!res.success) {
-      setError(res.error || 'Error al iniciar sesión con usuario administrador.');
-    }
-    setIsLoading(false);
   };
 
   return (
@@ -127,27 +115,6 @@ export const LoginPage: React.FC = () => {
               </Button>
             </form>
 
-            <div className="relative my-4">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t border-border/70" />
-              </div>
-              <div className="relative flex justify-center text-[10px] uppercase">
-                <span className="bg-card px-2 text-muted-foreground font-mono">
-                  Entorno de Auditoría
-                </span>
-              </div>
-            </div>
-
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleDemoLogin}
-              disabled={isLoading}
-              className="w-full text-xs border-dashed border-primary/40 text-primary hover:bg-primary/10 flex items-center justify-center gap-1.5"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              Acceso Rápido Demo Enterprise
-            </Button>
           </CardContent>
 
           <CardFooter className="pt-0 flex flex-col items-center space-y-2 border-t border-border/50 p-4">

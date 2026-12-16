@@ -123,7 +123,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     },
     {
       id: 'reports' as NavPage,
-      label: 'Cierres de Nómina & Layouts',
+      label: 'Cierres de Nómina & Pre-nómina',
       icon: FileSpreadsheet,
       badge: null,
       dotIndicator: null,

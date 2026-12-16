@@ -417,7 +417,7 @@ export interface AttendanceManualUpdate {
 }
 
 // ==========================================
-// Periodos de Nómina y Cierres Quincenales/Semanales
+// Periodos de nómina semanales
 // ==========================================
 
 export type PayrollPeriodType = 'semanal';

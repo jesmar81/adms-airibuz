@@ -99,7 +99,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="hidden sm:flex items-center space-x-2 border-l border-border/60 pl-4">
           <div className="flex flex-col">
             <span className="font-mono text-sm font-semibold tracking-wider text-foreground">
-              {timeStr} <span className="text-[10px] text-muted-foreground font-sans">CDT (UTC-6)</span>
+              {timeStr} <span className="text-[10px] text-muted-foreground font-sans">Hora del centro (UTC-6)</span>
             </span>
             <span className="text-[11px] text-muted-foreground capitalize">{dateStr}</span>
           </div>

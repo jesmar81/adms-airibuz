@@ -41,6 +41,7 @@ class AttendanceSummary(Base):
     minutos_laborados: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     minutos_comida: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     minutos_no_laborados: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    minutos_permiso_con_goce: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
     status: Mapped[SummaryStatus] = mapped_column(
         Enum(SummaryStatus, values_callable=lambda x: [e.value for e in x], name="summary_status_enum"),

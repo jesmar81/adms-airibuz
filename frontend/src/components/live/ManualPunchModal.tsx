@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { ahoraMxInput, MX_OFFSET } from '@/lib/utils';
 import {
   X,
   Fingerprint,
@@ -39,13 +40,8 @@ export const ManualPunchModal: React.FC<ManualPunchModalProps> = ({
 }) => {
   const [users, setUsers] = useState<BiometricUser[]>([]);
   const [selectedPin, setSelectedPin] = useState('');
-  const [punchTime, setPunchTime] = useState(() => {
-    const now = new Date();
-    // Formato local YYYY-MM-DDTHH:mm
-    const tzOffset = now.getTimezoneOffset() * 60000;
-    const localISOTime = new Date(now.getTime() - tzOffset).toISOString().slice(0, 16);
-    return localISOTime;
-  });
+  // Hora de México aunque la computadora tenga otra zona horaria configurada.
+  const [punchTime, setPunchTime] = useState(() => ahoraMxInput());
   const [status, setStatus] = useState<number>(0);
   const [manualReason, setManualReason] = useState(COMMON_REASONS[0]);
   const [customReason, setCustomReason] = useState('');
@@ -83,8 +79,8 @@ export const ManualPunchModal: React.FC<ManualPunchModalProps> = ({
     setIsSubmitting(true);
     try {
       // Convertir datetime-local a ISO con formato aceptado por el backend
-      const dateObj = new Date(punchTime);
-      const isoString = dateObj.toISOString();
+      // La hora capturada es hora de México (UTC-6), no la de la computadora.
+      const isoString = `${punchTime.length === 16 ? `${punchTime}:00` : punchTime}${MX_OFFSET}`;
 
       await createManualPunch({
         pin: selectedPin.trim(),

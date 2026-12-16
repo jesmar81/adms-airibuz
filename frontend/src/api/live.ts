@@ -21,6 +21,8 @@ export interface LivePausa {
   minutos: number | null;
   exceso: number;
   debe_regresar?: string;
+  /** Ya hay una solicitud "Terminar jornada" esperando aprobación. */
+  fin_jornada_por_aprobar?: boolean;
 }
 
 export interface LiveChecada {
@@ -88,6 +90,7 @@ export interface Adjustment {
   fecha_hora_ajuste: string;
   sentido: number;
   motivo: string;
+  con_goce_sueldo?: boolean;
   status: 'pendiente' | 'aprobado' | 'rechazado';
   fecha_solicitud: string;
   motivo_rechazo?: string | null;
@@ -100,6 +103,7 @@ export const createAdjustment = (p: {
   fecha_hora_ajuste: string;
   sentido: number;
   motivo: string;
+  con_goce_sueldo?: boolean;
 }) => apiClient<Adjustment>('/attendance-adjustments', { method: 'POST', body: JSON.stringify(p) });
 
 export const listAdjustments = (status = 'pendiente') =>

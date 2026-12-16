@@ -79,6 +79,7 @@ async def create_adjustment_request(
         fecha_hora_ajuste=payload.fecha_hora_ajuste,
         sentido=payload.sentido,
         motivo=payload.motivo,
+        con_goce_sueldo=bool(payload.con_goce_sueldo and payload.tipo_ajuste == "editar" and payload.sentido == 1),
         status=AdjustmentStatus.PENDIENTE.value,
         solicitado_por_user_id=solicitante_id,
         fecha_solicitud=datetime.now(timezone.utc),

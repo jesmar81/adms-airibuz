@@ -981,7 +981,7 @@ export const SecurityPage: React.FC = () => {
                   Nombre o Etiqueta de la Llave
                 </label>
                 <Input
-                  placeholder="ej. Sincronizador Nómina CONTPAQi"
+                  placeholder="ej. Receptor de nómina Frappe"
                   value={keyForm.name}
                   onChange={e => setKeyForm(prev => ({ ...prev, name: e.target.value }))}
                   required

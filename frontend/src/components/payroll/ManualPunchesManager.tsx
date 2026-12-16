@@ -24,7 +24,7 @@ import {
 } from '@/components/ui/table';
 import { getAttendances, deletePunch } from '@/api/attendances';
 import { ManualPunchModal } from '@/components/live/ManualPunchModal';
-import { formatTime } from '@/lib/utils';
+import { formatTime, fechaMx, fechaMxMasDias } from '@/lib/utils';
 import type { AttendancePunch } from '@/types';
 
 export const ManualPunchesManager: React.FC = () => {
@@ -32,12 +32,8 @@ export const ManualPunchesManager: React.FC = () => {
   const [totalCount, setTotalCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [pinSearch, setPinSearch] = useState('');
-  const [startDate, setStartDate] = useState(() => {
-    const d = new Date();
-    d.setDate(d.getDate() - 7);
-    return d.toISOString().slice(0, 10);
-  });
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [startDate, setStartDate] = useState(() => fechaMxMasDias(-7));
+  const [endDate, setEndDate] = useState(() => fechaMx());
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [notification, setNotification] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 

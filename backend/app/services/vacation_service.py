@@ -17,6 +17,7 @@ from app.schemas.vacation import (
     EmployeeVacationLedgerResponse,
     CompanyVacationsSummary,
 )
+from app.core.hoy import hoy_mx
 
 
 def get_vacation_entitlement_by_years(years: int) -> int:
@@ -69,7 +70,7 @@ def calculate_seniority(hire_date: Optional[date], as_of_date: Optional[date] = 
     """
     if not hire_date:
         return 0, 0, 0
-    ref_date = as_of_date or date.today()
+    ref_date = as_of_date or hoy_mx()
     if ref_date < hire_date:
         return 0, 0, 0
 
@@ -261,8 +262,8 @@ async def get_employee_vacation_balance_quick(db: AsyncSession, biometric_user_i
     if not user:
         return {"dias_totales_derecho": 0, "dias_disfrutados": 0, "dias_pendientes": 0, "saldo_disponible": 0}
 
-    hire_date = user.fecha_alta or (user.created_at.date() if user.created_at else date.today())
-    years, _, _ = calculate_seniority(hire_date, date.today())
+    hire_date = user.fecha_alta or (user.created_at.date() if user.created_at else hoy_mx())
+    years, _, _ = calculate_seniority(hire_date, hoy_mx())
 
     # Acumular derecho por cada año cumplido
     dias_totales_derecho = 0
@@ -301,7 +302,7 @@ async def get_employee_vacation_ledger(
     if not user:
         raise ValueError("Colaborador no encontrado")
 
-    ref_date = as_of_date or date.today()
+    ref_date = as_of_date or hoy_mx()
     hire_date = user.fecha_alta or (user.created_at.date() if user.created_at else ref_date)
     years, months, days = calculate_seniority(hire_date, ref_date)
     antiguedad_texto = format_seniority_text(years, months, days)
@@ -454,7 +455,7 @@ async def get_all_employees_vacation_summary(
     """
     Retorna la lista de todos los colaboradores con su resumen de vacaciones y saldos.
     """
-    ref_date = as_of_date or date.today()
+    ref_date = as_of_date or hoy_mx()
     stmt_users = select(BiometricUser).where(BiometricUser.is_active.is_(True)).order_by(BiometricUser.pin.asc())
     res_users = await db.execute(stmt_users)
     users = res_users.scalars().all()
@@ -546,7 +547,7 @@ async def get_company_vacations_kpis(db: AsyncSession, as_of_date: Optional[date
     """
     Calcula los KPIs globales del módulo de control de vacaciones para la empresa.
     """
-    ref_date = as_of_date or date.today()
+    ref_date = as_of_date or hoy_mx()
     employees_summary = await get_all_employees_vacation_summary(db, ref_date)
 
     total_colabs = len(employees_summary)

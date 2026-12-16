@@ -161,7 +161,8 @@ async def get_dashboard_metrics(
     )
     all_summaries = summaries_today.scalars().all()
     on_time_today = sum(1 for s in all_summaries if getattr(s.status, "value", s.status) == "normal")
-    late_today = sum(1 for s in all_summaries if getattr(s.status, "value", s.status) == "retardo")
+    # Todo día con retardo fuera de tolerancia (el retardo mayor queda con estado "incidencia").
+    late_today = sum(1 for s in all_summaries if int(s.retardo_minutos or 0) > 0)
     absences_today = sum(1 for s in all_summaries if getattr(s.status, "value", s.status) == "falta")
     incidents_today = sum(1 for s in all_summaries if getattr(s.status, "value", s.status) == "incidencia")
     total_evaluated = len(all_summaries)

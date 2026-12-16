@@ -11,6 +11,7 @@ class AdjustmentCreate(BaseModel):
     fecha_hora_ajuste: datetime = Field(..., description="Fecha y hora de la checada solicitada")
     sentido: int = Field(0, description="0: entrada, 1: salida, 2: salida comida, 3: regreso comida")
     motivo: str = Field(..., min_length=10, description="Motivo detallado de la correccion (minimo 10 caracteres)")
+    con_goce_sueldo: bool = Field(False, description="Terminar jornada con permiso con goce: el resto del horario no se descuenta")
 
     @field_validator("tipo_ajuste")
     @classmethod
@@ -43,6 +44,12 @@ class AdjustmentResponse(BaseModel):
     pin: str
     fecha_hora_ajuste: datetime
     sentido: int
+    con_goce_sueldo: bool = False
+
+    @field_validator("con_goce_sueldo", mode="before")
+    @classmethod
+    def _none_is_false(cls, v):
+        return bool(v)
     motivo: str
     status: str
     solicitado_por_user_id: uuid.UUID

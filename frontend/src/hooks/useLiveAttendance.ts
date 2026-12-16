@@ -3,13 +3,17 @@ import { useWebSocket } from './useWebSocket';
 import { getAttendances } from '@/api/attendances';
 import type { AttendancePunch, WebSocketEvent } from '@/types';
 
-export function useLiveAttendance(maxBuffer = 50) {
+export function useLiveAttendance(maxBuffer = 50, enabled = true) {
   const [punches, setPunches] = useState<AttendancePunch[]>([]);
   const [soundEnabled, setSoundEnabled] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Cargar asistencias reales de la base de datos al montar
   useEffect(() => {
+    if (!enabled) {
+      setPunches([]);
+      return;
+    }
     let isMounted = true;
     getAttendances({ limit: maxBuffer })
       .then(res => {
@@ -25,7 +29,7 @@ export function useLiveAttendance(maxBuffer = 50) {
     return () => {
       isMounted = false;
     };
-  }, [maxBuffer]);
+  }, [maxBuffer, enabled]);
 
   // Reproducir chime suave cuando entra una checada real si el sonido está habilitado
   const playChime = useCallback(() => {
@@ -63,6 +67,7 @@ export function useLiveAttendance(maxBuffer = 50) {
   const { status: wsStatus, reconnect } = useWebSocket({
     url: '/api/v1/ws/attendances',
     onMessage: handleWebSocketMessage,
+    enabled,
   });
 
   const clearFeed = useCallback(() => {

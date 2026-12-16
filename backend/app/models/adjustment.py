@@ -2,7 +2,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import String, Integer, DateTime, ForeignKey, CheckConstraint
+from sqlalchemy import Boolean, String, Integer, DateTime, ForeignKey, CheckConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
@@ -34,6 +34,8 @@ class AttendanceAdjustment(Base):
     pin: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
     fecha_hora_ajuste: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     sentido: Mapped[int] = mapped_column(Integer, nullable=False)  # 0: entrada, 1: salida, etc.
+    # Solo para "Terminar jornada": el resto del horario es permiso con goce (no se descuenta).
+    con_goce_sueldo: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     motivo: Mapped[str] = mapped_column(String(500), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default=AdjustmentStatus.PENDIENTE.value, nullable=False, index=True)
 

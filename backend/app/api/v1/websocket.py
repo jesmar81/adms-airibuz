@@ -23,13 +23,12 @@ async def websocket_attendance_endpoint(
     """
     await websocket.accept()
 
-    # Opcional: validación de token si se proporciona (permite firmas válidas aun si expiró)
-    if token:
-        payload = decode_access_token(token, verify_exp=False)
-        if not payload:
-            logger.warning("Conexión WebSocket rechazada por token con firma inválida.")
-            await websocket.close(code=1008)
-            return
+    # Las checadas en vivo (nombres, PIN y horas) solo se envían a una sesión válida y vigente.
+    payload = decode_access_token(token) if token else None
+    if not payload or not payload.get("sub"):
+        logger.warning("Conexión WebSocket rechazada: sin sesión válida.")
+        await websocket.close(code=1008)
+        return
 
     redis_client = None
     pubsub = None

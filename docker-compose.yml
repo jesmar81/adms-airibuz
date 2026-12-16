@@ -6,11 +6,12 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-adms_db}
       POSTGRES_USER: ${POSTGRES_USER:-adms_user}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-adms_secure_password_2026}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      # Solo desde este equipo: la base no debe ser alcanzable desde la red.
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-adms_user} -d ${POSTGRES_DB:-adms_db}"]
       interval: 5s
@@ -25,7 +26,7 @@ services:
     volumes:
       - redisdata:/data
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -47,7 +48,8 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "8000:8000"
+      # La entrada pública es el gateway (8080); el backend directo solo desde este equipo.
+      - "127.0.0.1:8000:8000"
 
   celery_worker:
     build:

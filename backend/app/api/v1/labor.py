@@ -25,6 +25,7 @@ from app.schemas.labor import (
 )
 from app.services.app_settings import get_week_start, set_setting
 from app.services.schedule_resolver import shift_to_day_schedules, sync_shift_summary
+from app.core.hoy import hoy_mx
 
 router = APIRouter(tags=["Cumplimiento de Jornada (LFT 2026)"])
 
@@ -59,7 +60,7 @@ def _day_breakdown(days: List[ll.DaySchedule]) -> List[dict]:
 
 
 def _compliance_report(days: List[ll.DaySchedule], week_start_dow: int, today: Optional[date] = None) -> dict:
-    today = today or date.today()
+    today = today or hoy_mx()
     current = ll.validate_weekly_schedule(days, ll.week_start_for(today, week_start_dow))
     return {
         "dia_inicio_semana": week_start_dow,
@@ -190,7 +191,7 @@ async def assignments_compliance(
     Para cada asignación de turno vigente o futura de un trabajador activo, indica si (y desde qué
     semana) su horario rebasará el tope legal. Sirve para cambiar horarios ANTES de cada 1 de enero.
     """
-    today = date.today()
+    today = hoy_mx()
     week_start_dow = await get_week_start(db)
     res = await db.execute(
         select(UserShift, Shift, BiometricUser)
@@ -231,7 +232,7 @@ async def labor_limits(
     _: UserProfile = Depends(require_permission("schedules", "read")),
 ):
     week_start_dow = await get_week_start(db)
-    f = fecha or date.today()
+    f = fecha or hoy_mx()
     return {
         "dia_inicio_semana": week_start_dow,
         "semana": ll.limits_for_week(ll.week_start_for(f, week_start_dow)).as_dict(),
