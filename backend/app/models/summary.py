@@ -60,6 +60,8 @@ class AttendanceSummary(Base):
     minutos_extra_triples: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     minutos_programados: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     alertas_legales: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+    # Salida/regreso real de cada pausa: [{"tipo","salida","regreso","minutos","permitidos","exceso"}]
+    pausas: Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
 
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     calculated_at: Mapped[datetime] = mapped_column(

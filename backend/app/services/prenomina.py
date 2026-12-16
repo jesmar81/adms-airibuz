@@ -219,6 +219,7 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
                 "con_goce_sueldo": s.con_goce_sueldo,
                 "notas": s.notes,
                 "alertas_legales": list(s.alertas_legales or []),
+                "pausas": list(s.pausas or []),
             })
         incidencias = incidencias_from_days(dias, concepts)
         nombre = u.nombre_completo if u is not None else None

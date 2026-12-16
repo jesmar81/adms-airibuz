@@ -118,6 +118,19 @@ async def list_attendances(
     return {"total": total, "page": page, "limit": limit, "items": items}
 
 
+@router.get("/en-vivo", response_model=dict)
+async def live_attendance_status(
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Reporte en vivo del día: quién no ha llegado, quién está en comida/descanso, quién no ha regresado
+    a tiempo, quién regresó tarde y a quién le falta una checada. Cada checada trae el tipo deducido.
+    """
+    from app.services.live_status import live_status
+    return await live_status(db)
+
+
 @router.post("/manual", response_model=dict, status_code=201)
 async def create_manual_punch(
     payload: AttendanceManualCreate,
