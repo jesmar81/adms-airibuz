@@ -28,6 +28,10 @@ class ShiftDayView:
     comida_descontable: bool = True
     minutos_descanso: int = 0
     descanso_descontable: bool = False
+    comida_inicio: Optional[time] = None   # ventana programada (si se capturó)
+    comida_fin: Optional[time] = None
+    descanso_inicio: Optional[time] = None
+    descanso_fin: Optional[time] = None
 
 
 def resolve_shift_for_day(shift, day_schedules: Sequence[Any], isoweekday: int) -> Optional[ShiftDayView]:
@@ -57,6 +61,10 @@ def resolve_shift_for_day(shift, day_schedules: Sequence[Any], isoweekday: int) 
     view.comida_descontable = bool(ds.comida_descontable)
     view.minutos_descanso = int(ds.minutos_descanso or 0)
     view.descanso_descontable = bool(ds.descanso_descontable)
+    view.comida_inicio = getattr(ds, "hora_inicio_comida", None)
+    view.comida_fin = getattr(ds, "hora_fin_comida", None)
+    view.descanso_inicio = getattr(ds, "hora_inicio_descanso", None)
+    view.descanso_fin = getattr(ds, "hora_fin_descanso", None)
     return view
 
 

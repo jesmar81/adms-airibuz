@@ -95,7 +95,10 @@ def test_getrequest_idle_endpoint(client: TestClient, mock_db_session):
     mock_res_empty = MagicMock()
     mock_res_empty.scalar_one_or_none.return_value = None
 
-    mock_db_session.execute.side_effect = [mock_res_device, mock_res_empty]
+    mock_res_synced = MagicMock()  # ya hubo sincronización de hora en las últimas 24 h
+    mock_res_synced.first.return_value = ("id",)
+
+    mock_db_session.execute.side_effect = [mock_res_device, mock_res_synced, mock_res_empty]
     app.dependency_overrides[get_async_session] = lambda: mock_db_session
 
     try:

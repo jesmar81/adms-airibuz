@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -130,6 +130,11 @@ async def handle_cdata_get(
         device.pushver = pushver
         await db.commit()
 
+    # Al (re)conectarse el reloj pudo haber reiniciado: con la pila agotada vuelve a 1970.
+    from app.services.clock_sync import queue_time_sync
+    await queue_time_sync(db, device.id)
+    await db.commit()
+
     return build_handshake_response(sn=sn, timezone_offset="-06:00")
 
 
@@ -181,6 +186,11 @@ async def handle_cdata_post(
             # Convertir hora local del terminal a UTC con timezone consciente
             dt_local = rec.punch_time.replace(tzinfo=local_tz)
             dt_utc = dt_local.astimezone(timezone.utc)
+            if dt_local.year < 2020 or dt_utc > datetime.now(timezone.utc) + timedelta(days=1):
+                # Se guarda tal cual (registro inmutable); la pre-nómina lo reporta como pendiente.
+                logger.warning(f"Reloj {device.sn} con hora incorrecta: checada PIN={rec.pin} fechada {rec.punch_time}")
+                from app.services.clock_sync import queue_time_sync
+                await queue_time_sync(db, device.id)
 
             # Inserción idempotente estricta con ON CONFLICT DO NOTHING
             stmt = (
@@ -391,6 +401,10 @@ async def handle_getrequest(
                 device.ip_address = info_record.ip_address
             await db.commit()
 
+    from app.services.clock_sync import fill_time_sync, is_time_sync, queue_daily_sync_if_due
+    if await queue_daily_sync_if_due(db, device.id):
+        await db.commit()
+
     # Buscar el comando más antiguo pendiente para este reloj
     stmt_cmd = (
         select(DeviceCommand)
@@ -405,6 +419,8 @@ async def handle_getrequest(
     pending_cmd = res_cmd.scalar_one_or_none()
 
     if pending_cmd:
+        if is_time_sync(pending_cmd.cmd_text):
+            fill_time_sync(pending_cmd, device.timezone)  # hora de este instante, no de cuando se encoló
         pending_cmd.state = CommandState.SENT
         pending_cmd.sent_at = datetime.now(timezone.utc)
         await db.commit()

@@ -335,7 +335,50 @@ async def blocking_issues(db: AsyncSession, period) -> List[dict]:
     for o in ots:
         issues.append({"codigo": "TIEMPO_EXTRA_PENDIENTE", "pin": None, "biometric_user_id": str(o.biometric_user_id),
                        "fecha": o.fecha.isoformat(), "mensaje": "Tiempo extra detectado sin autorizar ni rechazar."})
+    issues.extend(await invalid_clock_punches(db, start, end))
     return issues
+
+
+# Una checada con fecha anterior a esto o más de 1 día en el futuro solo puede venir de un reloj con
+# la hora mal (pila interna agotada: el SilkFP-100TA vuelve a 1970 en cada reinicio).
+MIN_VALID_PUNCH = datetime(2020, 1, 1, tzinfo=MX)
+MAX_FUTURE_SKEW = timedelta(days=1)
+
+
+async def invalid_clock_punches(db: AsyncSession, start: datetime, end: datetime) -> List[dict]:
+    """
+    Checadas RECIBIDAS en el periodo cuya fecha del reloj es imposible. No se modifican (registro
+    inmutable): quedan fuera del cálculo, así que ese día saldría como falta. Se exige un ajuste
+    del trabajador para ese día (aprobado o rechazado) antes de cerrar.
+    """
+    from app.models.adjustment import AttendanceAdjustment
+    from app.models.attendance import AttendanceLog
+    from app.models.device import Device
+
+    rows = (await db.execute(
+        select(AttendanceLog, Device.alias).join(Device, Device.id == AttendanceLog.device_id, isouter=True).where(
+            AttendanceLog.created_at >= start, AttendanceLog.created_at < end,
+            (AttendanceLog.punch_time < MIN_VALID_PUNCH) | (AttendanceLog.punch_time > AttendanceLog.created_at + MAX_FUTURE_SKEW),
+        ).order_by(AttendanceLog.created_at)
+    )).all()
+    out: List[dict] = []
+    for log, alias in rows:
+        recibida = log.created_at.astimezone(MX)
+        dia_ini = datetime.combine(recibida.date(), time.min, tzinfo=MX)
+        resuelto = (await db.execute(select(AttendanceAdjustment.id).where(
+            AttendanceAdjustment.pin == log.pin, AttendanceAdjustment.status != "pendiente",
+            AttendanceAdjustment.fecha_hora_ajuste >= dia_ini,
+            AttendanceAdjustment.fecha_hora_ajuste < dia_ini + timedelta(days=1),
+        ).limit(1))).first()
+        if resuelto:
+            continue
+        out.append({
+            "codigo": "CHECADA_FECHA_INVALIDA", "pin": log.pin, "fecha": recibida.date().isoformat(),
+            "mensaje": (f"El reloj {alias or ''} registró una checada con fecha {log.punch_time.astimezone(MX):%Y-%m-%d %H:%M} "
+                        f"(hora del reloj incorrecta). Se recibió el {recibida:%Y-%m-%d a las %H:%M}: registre un ajuste "
+                        f"con la hora real y revise la hora del reloj."),
+        })
+    return out
 
 
 async def period_warnings(db: AsyncSession, period) -> List[dict]:
