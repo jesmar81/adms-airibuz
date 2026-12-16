@@ -67,67 +67,8 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
         users = res_users.scalars().all()
 
         for user in users:
-            # Buscar turno asignado vigente para target_date
-            stmt_shift = (
-                select(Shift)
-                .join(UserShift, UserShift.shift_id == Shift.id)
-                .where(
-                    UserShift.biometric_user_id == user.id,
-                    UserShift.start_date <= target_date,
-                    (UserShift.end_date.is_(None) | (UserShift.end_date >= target_date)),
-                )
-                .limit(1)
-            )
-            res_shift = await db.execute(stmt_shift)
-            shift = res_shift.scalar_one_or_none()
-
-            # Si el usuario no tiene turno asignado individualmente, usar el turno activo de la empresa
-            if not shift:
-                stmt_def_shift = (
-                    select(Shift)
-                    .where(Shift.is_active.is_(True))
-                    .order_by(Shift.created_at.asc())
-                    .limit(1)
-                )
-                res_def = await db.execute(stmt_def_shift)
-                shift = res_def.scalar_one_or_none()
-
-            # Resolver el horario específico del día (horarios por día de la semana)
-            day_rows = []
-            if shift is not None:
-                res_days = await db.execute(select(ShiftDaySchedule).where(ShiftDaySchedule.shift_id == shift.id))
-                day_rows = res_days.scalars().all()
-            shift_model = shift
-            shift = resolve_shift_for_day(shift_model, day_rows, target_date.isoweekday())
-
-            # Obtener checadas del día (en zona horaria de México)
-            # Para turnos regulares: [00:00:00, 23:59:59] de target_date
-            # Para turnos nocturnos con cruce de medianoche (AUD-002):
-            # Se asigna toda la jornada al Día 1 y se busca la salida al día siguiente
-            if shift and shift.hora_salida <= shift.hora_entrada:
-                shift_in_dt = datetime.combine(target_date, shift.hora_entrada).replace(tzinfo=mx_tz)
-                start_dt = shift_in_dt - timedelta(hours=4)
-                shift_out_dt = datetime.combine(target_date + timedelta(days=1), shift.hora_salida).replace(tzinfo=mx_tz)
-                end_dt = shift_out_dt + timedelta(hours=4)
-            else:
-                start_dt = datetime.combine(target_date, datetime.min.time()).replace(tzinfo=mx_tz)
-                end_dt = datetime.combine(target_date, datetime.max.time()).replace(tzinfo=mx_tz)
-
-            stmt_logs = (
-                select(AttendanceLog)
-                .where(
-                    AttendanceLog.pin == user.pin,
-                    AttendanceLog.punch_time >= start_dt,
-                    AttendanceLog.punch_time <= end_dt,
-                )
-                .order_by(AttendanceLog.punch_time.asc())
-            )
-            res_logs = await db.execute(stmt_logs)
-            raw_punches = list(res_logs.scalars().all())
-
-            # Ajustes aprobados: la checada original NUNCA se modifica; la corrección se aplica aquí.
-            raw_punches = await apply_approved_adjustments(db, user.pin, raw_punches, start_dt, end_dt)
-
+            shift_model, shift = await resolve_user_shift(db, user, target_date)
+            raw_punches, start_dt, end_dt = await load_day_punches(db, user.pin, target_date, shift)
 
             # Buscar si existe incidencia oficial registrada y aprobada que cubra target_date
             stmt_incident = (
@@ -230,6 +171,7 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
                 minutos_programados=calc_res.minutos_programados,
                 minutos_laborados=calc_res.minutos_laborados,
                 minutos_comida=calc_res.minutos_comida,
+                pausas=calc_res.pausas,
                 minutos_salida_anticipada=calc_res.minutos_salida_anticipada,
                 minutos_no_laborados=calc_res.minutos_no_laborados,
                 minutos_extra_autorizados=minutos_extra_aut,
@@ -251,6 +193,50 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
 
         await db.commit()
         logger.info(f"Resúmenes consolidados para fecha={target_date}.")
+
+
+async def resolve_user_shift(db, user: BiometricUser, target_date: date):
+    """(turno, horario del día) vigente para el trabajador: su turno asignado o, si no tiene, el general."""
+    shift = (await db.execute(
+        select(Shift).join(UserShift, UserShift.shift_id == Shift.id).where(
+            UserShift.biometric_user_id == user.id,
+            UserShift.start_date <= target_date,
+            (UserShift.end_date.is_(None) | (UserShift.end_date >= target_date)),
+        ).limit(1)
+    )).scalar_one_or_none()
+    if not shift:
+        shift = (await db.execute(
+            select(Shift).where(Shift.is_active.is_(True)).order_by(Shift.created_at.asc()).limit(1)
+        )).scalar_one_or_none()
+    day_rows = []
+    if shift is not None:
+        day_rows = (await db.execute(select(ShiftDaySchedule).where(ShiftDaySchedule.shift_id == shift.id))).scalars().all()
+    return shift, resolve_shift_for_day(shift, day_rows, target_date.isoweekday())
+
+
+async def load_day_punches(db, pin: str, target_date: date, shift_view):
+    """
+    Checadas del día (hora de México) con los ajustes aprobados ya aplicados.
+    Turno normal: 00:00-23:59 del día. Turno que cruza medianoche (AUD-002): de 4 h antes de la
+    entrada a 4 h después de la salida del día siguiente; toda la jornada se asigna al día 1.
+    """
+    mx_tz = zoneinfo.ZoneInfo("America/Mexico_City")
+    if shift_view and shift_view.hora_salida <= shift_view.hora_entrada:
+        start_dt = datetime.combine(target_date, shift_view.hora_entrada).replace(tzinfo=mx_tz) - timedelta(hours=4)
+        end_dt = datetime.combine(target_date + timedelta(days=1), shift_view.hora_salida).replace(tzinfo=mx_tz) + timedelta(hours=4)
+    else:
+        start_dt = datetime.combine(target_date, datetime.min.time()).replace(tzinfo=mx_tz)
+        end_dt = datetime.combine(target_date, datetime.max.time()).replace(tzinfo=mx_tz)
+    punches = list((await db.execute(
+        select(AttendanceLog).where(
+            AttendanceLog.pin == pin,
+            AttendanceLog.punch_time >= start_dt,
+            AttendanceLog.punch_time <= end_dt,
+        ).order_by(AttendanceLog.punch_time.asc())
+    )).scalars().all())
+    # Ajustes aprobados: la checada original NUNCA se modifica; la corrección se aplica aquí.
+    punches = await apply_approved_adjustments(db, pin, punches, start_dt, end_dt)
+    return punches, start_dt, end_dt
 
 
 async def apply_approved_adjustments(db, pin: str, punches: list, start_dt: datetime, end_dt: datetime) -> list:

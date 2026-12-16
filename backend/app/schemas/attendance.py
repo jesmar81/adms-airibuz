@@ -10,6 +10,8 @@ STATUS_LABELS = {
     3: "Regreso de comer",
     4: "Entrada Tiempo Extra",
     5: "Salida Tiempo Extra",
+    6: "Salida a descanso",
+    7: "Regreso de descanso",
 }
 
 VERIFY_LABELS = {

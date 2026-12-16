@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Radio, Bell, BellOff, RefreshCw, PlusCircle, Trash2, CheckCircle2, AlertTriangle, LogOut, FileEdit } from 'lucide-react';
 import { LiveFeed } from '@/components/live/LiveFeed';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { ManualPunchModal } from '@/components/live/ManualPunchModal';
+import { LiveStatusPanel } from '@/components/live/LiveStatusPanel';
+import { AdjustmentsPanel } from '@/components/live/AdjustmentsPanel';
 import type { AttendancePunch } from '@/types';
 
 interface LiveAttendancePageProps {
@@ -31,10 +33,18 @@ export const LiveAttendancePage: React.FC<LiveAttendancePageProps> = ({
   const lateCount = punches.filter(p => p.punctuality_status === 'late').length;
   const exitCount = punches.filter(p => p.status === 1 || p.status === 2).length;
 
-  const handleManualSuccess = () => {
-    setToastMsg('Checada manual registrada y pre-nómina recalculada.');
-    setTimeout(() => setToastMsg(null), 5000);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const showMsg = (m: string) => {
+    setToastMsg(m);
+    setRefreshKey(k => k + 1);
+    setTimeout(() => setToastMsg(null), 6000);
   };
+  // Cada checada nueva (WebSocket) refresca el reporte en vivo.
+  useEffect(() => {
+    if (punches.length) setRefreshKey(k => k + 1);
+  }, [punches.length]);
+
+  const handleManualSuccess = () => showMsg('Checada manual registrada y pre-nómina recalculada.');
 
   return (
     <div className="space-y-6">
@@ -138,6 +148,10 @@ export const LiveAttendancePage: React.FC<LiveAttendancePageProps> = ({
           <LogOut className="h-4 w-4 text-zinc-400" />
         </div>
       </div>
+
+      {/* Asistencia del día: no han llegado, en pausa, no han regresado, regresaron tarde */}
+      <LiveStatusPanel refreshKey={refreshKey} onMessage={showMsg} />
+      <AdjustmentsPanel refreshKey={refreshKey} onChanged={showMsg} />
 
       {/* Main Live Feed */}
       <LiveFeed

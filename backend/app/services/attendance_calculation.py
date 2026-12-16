@@ -16,6 +16,7 @@ import logging
 import zoneinfo
 
 from app.core import labor_law
+from app.services.punch_classifier import PausaProgramada, classify
 from app.models.attendance import AttendanceLog
 from app.models.break_override import BreakScheduleOverride
 from app.models.holiday import Holiday
@@ -58,6 +59,7 @@ class CalculationResult:
     numero_incapacidad_imss: Optional[str] = None
     con_goce_sueldo: Optional[bool] = None
     salida_automatica_aplicada: bool = False
+    pausas: Optional[List[dict]] = None  # salida/regreso real de cada pausa (registro de jornada)
 
 
 def _add(notes: Optional[str], text: str) -> str:
@@ -117,6 +119,59 @@ def _worked_minutes(entrada: datetime, salida: datetime, deduccion_min: int) -> 
     return max(0, int((_m(salida) - _m(entrada)).total_seconds()) // 60 - deduccion_min)
 
 
+@dataclass
+class PausaDelDia:
+    nombre: str
+    minutos: int
+    descontable: bool
+    ventana: Optional[Intervalo]
+    override: Optional[BreakScheduleOverride] = None
+
+
+def jornada_programada(target_date: date, shift) -> Tuple[datetime, datetime, bool]:
+    """(entrada programada, salida programada, cruza medianoche) del día, en hora de México."""
+    cruza = shift.hora_salida <= shift.hora_entrada
+    entrada = datetime.combine(target_date, shift.hora_entrada).replace(tzinfo=mx_tz)
+    salida = datetime.combine(target_date + timedelta(days=1) if cruza else target_date, shift.hora_salida).replace(tzinfo=mx_tz)
+    return entrada, salida, cruza
+
+
+def pausas_del_dia(target_date: date, shift, overrides: Optional[List[BreakScheduleOverride]] = None) -> List[PausaDelDia]:
+    """Comida y descanso del día con su horario (aplicando excepciones autorizadas para la fecha)."""
+    overrides = overrides or []
+    _, _, cruza = jornada_programada(target_date, shift)
+
+    def ventana(ini, fin) -> Optional[Intervalo]:
+        if ini is None or fin is None or ini == fin:
+            return None
+        d0 = target_date + timedelta(days=1) if (cruza and ini < shift.hora_entrada) else target_date
+        a = datetime.combine(d0, ini).replace(tzinfo=mx_tz)
+        b = datetime.combine(d0 + timedelta(days=1) if fin <= ini else d0, fin).replace(tzinfo=mx_tz)
+        return a, b
+
+    ov_comida = next((o for o in overrides if o.tipo == "comida"), None)
+    ov_desc = next((o for o in overrides if o.tipo in ("descanso", "picnic")), None)
+    out: List[PausaDelDia] = []
+    for nombre, ov, minutos, descontable, ini, fin in (
+        ("comida", ov_comida, shift.minutos_comida, shift.comida_descontable,
+         getattr(shift, "comida_inicio", None), getattr(shift, "comida_fin", None)),
+        ("descanso", ov_desc, shift.minutos_descanso, shift.descanso_descontable,
+         getattr(shift, "descanso_inicio", None), getattr(shift, "descanso_fin", None)),
+    ):
+        if ov is not None:
+            minutos = ov.minutos_autorizados or minutos
+            ini, fin = ov.hora_inicio_autorizada, ov.hora_fin_autorizada
+        minutos = int(minutos or 0)
+        if minutos:
+            out.append(PausaDelDia(nombre, minutos, bool(descontable), ventana(ini, fin), ov))
+    return out
+
+
+def pausas_programadas(pausas: List[PausaDelDia]) -> List[PausaProgramada]:
+    """Pausas con horario capturado (pagadas o no): se identifican sus checadas de salida y regreso."""
+    return [PausaProgramada(p.nombre, p.ventana[0], p.ventana[1], p.minutos) for p in pausas if p.ventana]
+
+
 class AttendanceCalculationEngine:
 
     @classmethod
@@ -148,57 +203,65 @@ class AttendanceCalculationEngine:
         notes: Optional[str] = None
 
         es_dia_laboral = bool(shift) and weekday in (shift.dias_laborales or [])
-        cruza_medianoche = bool(shift and shift.hora_salida <= shift.hora_entrada)
         if shift is not None:
-            prog_entrada = datetime.combine(target_date, shift.hora_entrada).replace(tzinfo=mx_tz)
-            fecha_salida = target_date + timedelta(days=1) if cruza_medianoche else target_date
-            prog_salida = datetime.combine(fecha_salida, shift.hora_salida).replace(tzinfo=mx_tz)
+            prog_entrada, prog_salida, _ = jornada_programada(target_date, shift)
             duracion_min = max(0, int((prog_salida - prog_entrada).total_seconds()) // 60)
+            del_dia = pausas_del_dia(target_date, shift, overrides)
         else:
             prog_entrada = prog_salida = None
             duracion_min = 0
-
-        def ventana(ini, fin) -> Optional[Intervalo]:
-            """Ventana de pausa sobre la línea de tiempo del turno (cruza medianoche si hace falta)."""
-            if ini is None or fin is None or ini == fin:
-                return None
-            d0 = target_date + timedelta(days=1) if (cruza_medianoche and ini < shift.hora_entrada) else target_date
-            a = datetime.combine(d0, ini).replace(tzinfo=mx_tz)
-            b = datetime.combine(d0 + timedelta(days=1) if fin <= ini else d0, fin).replace(tzinfo=mx_tz)
-            return a, b
-
-        # Comida y descanso del día (con excepciones autorizadas para la fecha)
-        pausas: List[_Pausa] = []
-        pausas_programadas_min = 0  # todas las pausas (pagadas o no): tiempo que puede estar fuera
-        if shift is not None:
-            ov_comida = next((o for o in overrides if o.tipo == "comida"), None)
-            ov_desc = next((o for o in overrides if o.tipo in ("descanso", "picnic")), None)
-            if ov_comida:
-                notes = _add(notes, f"Comida autorizada {ov_comida.hora_inicio_autorizada:%H:%M}-{ov_comida.hora_fin_autorizada:%H:%M} por {ov_comida.autorizado_por}")
-            if ov_desc:
-                notes = _add(notes, f"Descanso autorizado {ov_desc.hora_inicio_autorizada:%H:%M}-{ov_desc.hora_fin_autorizada:%H:%M} por {ov_desc.autorizado_por}")
-            for nombre, ov, minutos, descontable, ini, fin in (
-                ("comida", ov_comida, shift.minutos_comida, shift.comida_descontable,
-                 getattr(shift, "comida_inicio", None), getattr(shift, "comida_fin", None)),
-                ("descanso", ov_desc, shift.minutos_descanso, shift.descanso_descontable,
-                 getattr(shift, "descanso_inicio", None), getattr(shift, "descanso_fin", None)),
-            ):
-                if ov is not None:
-                    minutos = ov.minutos_autorizados or minutos
-                    ini, fin = ov.hora_inicio_autorizada, ov.hora_fin_autorizada
-                minutos = int(minutos or 0)
-                pausas_programadas_min += minutos
-                if descontable and minutos:
-                    pausas.append(_Pausa(nombre, minutos, ventana(ini, fin)))
+            del_dia = []
+        for pd in del_dia:
+            ov = pd.override
+            if ov is not None:
+                notes = _add(notes, f"{'Comida autorizada' if pd.nombre == 'comida' else 'Descanso autorizado'} {ov.hora_inicio_autorizada:%H:%M}-{ov.hora_fin_autorizada:%H:%M} por {ov.autorizado_por}")
+        # Descontables: no se pagan. Todas (pagadas o no) son tiempo que puede estar fuera.
+        pausas: List[_Pausa] = [_Pausa(pd.nombre, pd.minutos, pd.ventana) for pd in del_dia if pd.descontable]
+        pausas_programadas_min = sum(pd.minutos for pd in del_dia)
+        programadas = pausas_programadas(del_dia)
         deduccion_min = sum(p.minutos for p in pausas)
         programados = max(0, duracion_min - deduccion_min) if es_dia_laboral and not holiday else 0
 
-        ausente = _ausencias_intermedias(punches)
-        exceso_pausa = max(0, ausente - pausas_programadas_min) if ausente is not None else 0
-        if ausente is None:
-            notes = _add(notes, "Checadas intermedias impares: no se pudo medir la salida a comer")
-        elif exceso_pausa:
-            notes = _add(notes, f"Excedió su tiempo de comida/descanso ({exceso_pausa} mins)")
+        # ¿Qué checada es cada una? Con horario de pausas se identifican entrada, salida/regreso de cada
+        # pausa y salida (app.services.punch_classifier). Sin horario: primera = entrada, última = salida.
+        faltan: List[str] = []
+        detalle_pausas: Optional[List[dict]] = None
+        if programadas and prog_entrada is not None and punches:
+            cls_ = classify(punches, prog_entrada, prog_salida, programadas)
+            entrada_punch, salida_punch = cls_.entrada, cls_.salida
+            faltan = [f for f in cls_.faltantes if f != "salida"]
+            # Salió a una pausa y ya no volvió a checar: esa salida es su fin de jornada.
+            if salida_punch is None:
+                abiertas = [pr for pr in cls_.pausas if pr.salida is not None and pr.regreso is None]
+                if abiertas:
+                    ultima = max(abiertas, key=lambda pr: pr.salida.punch_time)
+                    salida_punch = ultima.salida
+                    faltan = [f for f in faltan if f != f"{ultima.nombre}:regreso"]
+                    notes = _add(notes, f"Salió a {ultima.nombre} a las {ultima.salida.punch_time.astimezone(mx_tz):%H:%M} y no regresó")
+            elif not any(pr.salida or pr.regreso for pr in cls_.pausas):
+                # Su última checada cayó en el horario de una pausa: salió a ella y ya no regresó.
+                sp = salida_punch.punch_time
+                en_pausa = next((pp for pp in programadas if pp.inicio - timedelta(minutes=15) <= sp <= pp.fin), None)
+                if en_pausa is not None and sp < prog_salida:
+                    notes = _add(notes, f"Salió a {en_pausa.nombre} a las {sp.astimezone(mx_tz):%H:%M} y no regresó")
+            exceso_pausa = sum(pr.exceso for pr in cls_.pausas)
+            for pr in cls_.pausas:
+                if pr.exceso:
+                    notes = _add(notes, f"Excedió su {pr.nombre} {pr.exceso} mins ({pr.minutos} de {pr.minutos_permitidos})")
+            if cls_.ignoradas:
+                notes = _add(notes, "Checada(s) repetida(s) ignorada(s): " + ", ".join(
+                    f"{x.punch_time.astimezone(mx_tz):%H:%M}" for x in cls_.ignoradas))
+            hm = lambda x: x.punch_time.astimezone(mx_tz).strftime("%H:%M") if x is not None else None
+            detalle_pausas = [{"tipo": pr.nombre, "salida": hm(pr.salida), "regreso": hm(pr.regreso),
+                               "minutos": pr.minutos, "permitidos": pr.minutos_permitidos, "exceso": pr.exceso}
+                              for pr in cls_.pausas if pr.salida is not None or pr.regreso is not None]
+        else:
+            ausente = _ausencias_intermedias(punches)
+            exceso_pausa = max(0, ausente - pausas_programadas_min) if ausente is not None else 0
+            if ausente is None:
+                notes = _add(notes, "Checadas intermedias impares: no se pudo medir la salida a comer")
+            elif exceso_pausa:
+                notes = _add(notes, f"Excedió su tiempo de comida/descanso ({exceso_pausa} mins)")
 
         def lapso(e: datetime, s_: datetime) -> Tuple[int, int]:
             """(minutos laborados, minutos de comida descontados) del lapso real e→s."""
@@ -212,7 +275,7 @@ class AttendanceCalculationEngine:
             return 0
 
         comida_prog = next((p.minutos for p in pausas if p.nombre == "comida"), 0)
-        base = dict(minutos_programados=programados, minutos_comida=comida_prog)
+        base = dict(minutos_programados=programados, minutos_comida=comida_prog, pausas=detalle_pausas)
 
         # CASO 1: incidencia oficial (vacaciones, incapacidad, permisos, faltas registradas)
         if incident:
@@ -273,6 +336,19 @@ class AttendanceCalculationEngine:
                                      minutos_no_laborados=programados,
                                      notes="Falta Injustificada por omisión de checadas en día laboral", **base)
 
+        # Falta una checada intermedia (entrada, o salida/regreso de una pausa): no se puede saber cuánto
+        # tiempo estuvo fuera. Se resuelve con un ajuste que defina la checada antes de cerrar la semana.
+        if faltan or entrada_punch is None:
+            nombres = {"entrada": "entrada"}
+            legibles = [nombres.get(f) or (("salida a " if f.endswith(":salida") else "regreso de ") + f.split(":")[0]) for f in faltan]
+            return CalculationResult(
+                SummaryStatus.PENDIENTE_REVISION, tipo_incidencia="checada_faltante",
+                entrada=entrada_punch.punch_time if entrada_punch else None,
+                salida=salida_punch.punch_time if salida_punch else None,
+                minutos_no_laborados=programados,
+                notes=_add(notes, "Falta checada de " + ", ".join(legibles) + " (pendiente de revisión: registre el ajuste)"),
+                **base)
+
         entrada_dt = entrada_punch.punch_time.astimezone(mx_tz)
         _, retardo = labor_law.late_minutes(prog_entrada, entrada_dt, shift.tolerancia_minutos)
         salida_auto = False
@@ -324,4 +400,5 @@ class AttendanceCalculationEngine:
             notes=notes,
             con_goce_sueldo=True,
             salida_automatica_aplicada=salida_auto,
+            pausas=detalle_pausas,
         )

@@ -203,6 +203,8 @@ export const ManualPunchModal: React.FC<ManualPunchModalProps> = ({
                 <option value={1}>1 - Salida Laboral</option>
                 <option value={2}>2 - Salida a Comer</option>
                 <option value={3}>3 - Regreso de Comer</option>
+                <option value={6}>6 - Salida a Descanso</option>
+                <option value={7}>7 - Regreso de Descanso</option>
                 <option value={4}>4 - Entrada Tiempo Extra</option>
                 <option value={5}>5 - Salida Tiempo Extra</option>
               </select>
