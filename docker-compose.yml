@@ -42,6 +42,9 @@ services:
     volumes:
       - ./backend:/app
     env_file: .env
+    environment:
+      # Hora de México en logs y en cualquier cálculo del sistema (sin horario de verano desde 2022).
+      TZ: America/Mexico_City
     depends_on:
       db:
         condition: service_healthy
@@ -61,6 +64,9 @@ services:
       - ./backend:/app
     command: celery -A app.workers.celery_app worker -l INFO -c 4
     env_file: .env
+    environment:
+      # Hora de México en logs y en cualquier cálculo del sistema (sin horario de verano desde 2022).
+      TZ: America/Mexico_City
     depends_on:
       db:
         condition: service_healthy
@@ -77,6 +83,9 @@ services:
       - ./backend:/app
     command: celery -A app.workers.celery_app beat -l INFO
     env_file: .env
+    environment:
+      # Hora de México en logs y en cualquier cálculo del sistema (sin horario de verano desde 2022).
+      TZ: America/Mexico_City
     depends_on:
       redis:
         condition: service_healthy

@@ -1,3 +1,4 @@
+import ipaddress
 import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -7,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_permission
 from app.models.command import CommandState, DeviceCommand
+from app.core.red import es_ip_de_red
 from app.models.device import Device, DeviceStatus
 from app.schemas.auth import UserProfile
 from app.schemas.command import DeviceCommandResponse
@@ -52,6 +54,7 @@ async def get_device(
     return device
 
 
+
 @router.patch("/{device_id}", response_model=DeviceResponse)
 async def update_device(
     device_id: uuid.UUID,
@@ -70,6 +73,14 @@ async def update_device(
         device.alias = payload.alias
     if payload.timezone is not None:
         device.timezone = payload.timezone
+    if payload.ip_permitida is not None:
+        ip = payload.ip_permitida.strip()
+        if ip:
+            try:
+                ip = str(ipaddress.ip_address(ip))
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"IP no válida: {payload.ip_permitida}")
+        device.ip_permitida = ip or None
 
     await db.commit()
     await db.refresh(device)
@@ -153,6 +164,9 @@ async def authorize_device(
 
     device.authorization_status = "authorized"
     device.authorized_at = datetime.now(timezone.utc)
+    # Al autorizar, el reloj queda amarrado a la IP desde la que se conectó (si es de la red, no de Docker).
+    if not device.ip_permitida and es_ip_de_red(device.ip_address):
+        device.ip_permitida = device.ip_address
     device.blocked_reason = None
     device.blocked_at = None
 

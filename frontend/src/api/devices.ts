@@ -9,7 +9,7 @@ export async function getDevices(): Promise<Device[]> {
   }
 }
 
-export async function updateDevice(id: string, data: { alias?: string; timezone?: string }): Promise<Device> {
+export async function updateDevice(id: string, data: { alias?: string; timezone?: string; ip_permitida?: string }): Promise<Device> {
   return await apiClient<Device>(`/devices/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(data),

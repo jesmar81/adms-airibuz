@@ -23,6 +23,11 @@ export interface Device {
   status: DeviceStatus;
   authorization_status?: DeviceAuthorizationStatus;
   blocked_reason?: string | null;
+  /** El reloj solo se acepta desde esta IP. */
+  ip_permitida?: string | null;
+  rechazos_ip?: number;
+  ultimo_rechazo_ip?: string | null;
+  ultimo_rechazo_at?: string | null;
   authorized_at?: string | null;
   blocked_at?: string | null;
 }

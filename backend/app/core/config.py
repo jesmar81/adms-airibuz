@@ -24,6 +24,10 @@ class Settings(BaseSettings):
         default="postgresql+asyncpg://adms_user:adms_secure_password_2026@db:5432/adms_db",
         description="URL asíncrona de conexión a PostgreSQL",
     )
+    ADMS_RED_INTERNA: str = Field(
+        default="172.28.0.0/16",
+        description="Red interna de Docker. Una IP de aquí no es un reloj real: no se usa para amarrar IP fija.",
+    )
     MIGRATION_DATABASE_URL: Optional[str] = Field(
         default=None,
         description="URL del DUEÑO de la base, solo para Alembic. La aplicación usa DATABASE_URL (rol sin privilegios).",
