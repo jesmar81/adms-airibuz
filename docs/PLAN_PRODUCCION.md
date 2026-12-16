@@ -48,6 +48,14 @@ que los relojes: no depende de internet para registrar checadas y los relojes no
    - falla el envío a Frappe;
    - llega una checada con fecha imposible.
 8. Cambiar la pila CR2032 del reloj OMX6090086080100049.
+9. **Red de los relojes.** El protocolo de los relojes viaja en texto plano: el número de serie, los PIN, las horas y,
+   al enrolar, las plantillas de huella.
+   - Una red aparte (VLAN) solo para relojes y servidor, en el switch. La gente y el WiFi no deben verla.
+   - En el router, una IP fija (reserva DHCP) para cada reloj. El sistema ya rechaza un reloj autorizado que llega desde otra IP.
+   - Firewall del servidor: el puerto de los relojes (8080) solo se abre a la VLAN de relojes, y la pantalla web va por HTTPS a la red de oficinas.
+   - Si el menú del reloj ofrece HTTPS en la configuración del servidor en la nube, probarlo y activarlo.
+   - Bloquear o borrar los relojes de prueba que no existan físicamente (por ejemplo, CJK9201560001).
+   - Ajustar `ADMS_RED_INTERNA` a la red interna de Docker del servidor de producción.
 
 ## Fase 3: datos y configuración (21 al 24 de diciembre)
 

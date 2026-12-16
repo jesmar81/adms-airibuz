@@ -2,7 +2,7 @@ import { Cpu, Fingerprint, Users, Database, Globe, Wifi, Terminal, CheckCircle2,
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DeviceStatusBadge } from './DeviceStatusBadge';
-import { formatTime } from '@/lib/utils';
+import { formatTime, formatDateTime } from '@/lib/utils';
 import { PermissionGate } from '@/components/common/PermissionGate';
 import type { Device } from '@/types';
 
@@ -62,6 +62,9 @@ export const DeviceHardwareCard: React.FC<DeviceHardwareCardProps> = ({
               <Globe className="h-3 w-3 text-muted-foreground" />
               {device.ip_address}
             </span>
+            <span className={`block text-[10px] ${device.ip_permitida ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {device.ip_permitida ? `IP fija: solo desde ${device.ip_permitida}` : 'Sin IP fija: acepta cualquier IP'}
+            </span>
           </div>
 
           <div className="rounded-lg bg-muted/40 p-2.5 space-y-1">
@@ -72,6 +75,15 @@ export const DeviceHardwareCard: React.FC<DeviceHardwareCardProps> = ({
             </span>
           </div>
         </div>
+
+        {(device.rechazos_ip ?? 0) > 0 && (
+          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2 text-[11px] text-rose-300">
+            {device.rechazos_ip} intento(s) rechazado(s) con el número de serie de este reloj desde otra IP
+            {device.ultimo_rechazo_ip ? ` (último: ${device.ultimo_rechazo_ip}` : ''}
+            {device.ultimo_rechazo_at ? `, ${formatDateTime(device.ultimo_rechazo_at)})` : device.ultimo_rechazo_ip ? ')' : ''}.
+            Posible suplantación: revise qué equipo tiene esa IP.
+          </div>
+        )}
 
         {/* Capacity Metrics */}
         <div className="grid grid-cols-3 gap-2 text-center">

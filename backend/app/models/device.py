@@ -45,6 +45,11 @@ class Device(Base, TimestampMixin):
         index=True,
     )
     blocked_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    # Un reloj autorizado solo se acepta desde esta IP (el SN viaja en texto plano y se puede falsificar).
+    ip_permitida: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    rechazos_ip: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    ultimo_rechazo_ip: Mapped[Optional[str]] = mapped_column(String(45), nullable=True)
+    ultimo_rechazo_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     authorized_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     blocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 

@@ -18,6 +18,7 @@ from app.api.adms.parser import (
 )
 from app.core.config import settings
 from app.core.crypto import encrypt_template
+from app.core.red import es_ip_de_red
 from app.core.database import get_async_session
 from app.core.redis import publish_attendance_event, publish_biometric_event
 from app.models.attendance import AttendanceLog
@@ -72,9 +73,22 @@ async def _get_or_create_device(
             f"Requiere aprobación explícita de un administrador para operar."
         )
     else:
+        # Reloj autorizado con IP fija: si su SN llega desde otra IP, es otro equipo haciéndose pasar por él.
+        if (device.authorization_status == "authorized" and device.ip_permitida
+                and client_ip != device.ip_permitida):
+            device.rechazos_ip = (device.rechazos_ip or 0) + 1
+            device.ultimo_rechazo_ip = client_ip
+            device.ultimo_rechazo_at = now_utc
+            await db.commit()
+            logger.warning(
+                f"[SEGURIDAD ADMS] Petición RECHAZADA: SN={sn} llegó desde IP={client_ip}, "
+                f"pero ese reloj solo se acepta desde {device.ip_permitida}. Posible suplantación."
+            )
+            raise HTTPException(status_code=403, detail="ACCESO DENEGADO: IP no permitida para este reloj.")
+
         device.last_seen = now_utc
         # Actualizar la IP si cambió y no es una IP interna del bridge docker (172.x o 127.x)
-        if client_ip and client_ip != "127.0.0.1" and not client_ip.startswith("172."):
+        if es_ip_de_red(client_ip):
             if device.ip_address != client_ip:
                 device.ip_address = client_ip
         elif client_ip and not device.ip_address:

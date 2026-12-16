@@ -18,6 +18,8 @@ class DeviceCreate(DeviceBase):
 class DeviceUpdate(BaseModel):
     alias: Optional[str] = None
     timezone: Optional[str] = None
+    # IP fija desde la que se acepta el reloj. "" quita el amarre.
+    ip_permitida: Optional[str] = None
 
 
 class DeviceCommandCreate(BaseModel):
@@ -45,6 +47,10 @@ class DeviceResponse(DeviceBase):
     status: DeviceStatus
     authorization_status: str = "authorized"
     blocked_reason: Optional[str] = None
+    ip_permitida: Optional[str] = None
+    rechazos_ip: int = 0
+    ultimo_rechazo_ip: Optional[str] = None
+    ultimo_rechazo_at: Optional[datetime] = None
     authorized_at: Optional[datetime] = None
     blocked_at: Optional[datetime] = None
     created_at: datetime
