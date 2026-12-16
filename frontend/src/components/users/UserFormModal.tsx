@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { fechaMx } from '@/lib/utils';
 import { UserPlus, UserCheck, Shield, Calendar, MapPin, DollarSign, Building2, AlertCircle, Camera, Upload, X, Trash2, Clock, RotateCcw } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -224,7 +225,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       setRfc('');
       setNssImss('');
       setFechaNacimiento('');
-      setFechaAlta(new Date().toISOString().substring(0, 10));
+      setFechaAlta(fechaMx());
       setFechaBaja('');
       setMotivoBaja('');
 
@@ -360,7 +361,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
           await assignShift({
             user_id: targetUserId,
             shift_id: shiftId,
-            start_date: new Date().toISOString().substring(0, 10),
+            start_date: fechaMx(),
             end_date: null,
           });
         } catch (e) {

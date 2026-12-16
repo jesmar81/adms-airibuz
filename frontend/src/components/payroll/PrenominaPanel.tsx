@@ -159,7 +159,7 @@ export const PrenominaPanel: React.FC<Props> = ({ periodId, status, refreshKey, 
                   <td className="py-1">v{v.version}{v === current ? ' (vigente)' : ''}</td>
                   <td className="font-mono text-[10px]" title={v.sha256}>{v.sha256.slice(0, 24)}…</td>
                   <td className="text-right">{v.empleados}</td>
-                  <td className="pl-3">{v.creado_por} · {new Date(v.creado_en).toLocaleString('es-MX')}</td>
+                  <td className="pl-3">{v.creado_por} · {new Date(v.creado_en).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}</td>
                   <td className="text-right whitespace-nowrap">
                     <button className="text-primary hover:underline mr-2" onClick={() => downloadVersionJson(periodId, 'prenomina.tiempos', v.version).catch(e => onNotify(e.message, 'error'))}>
                       <FileJson className="inline h-3 w-3" /> tiempos
@@ -201,7 +201,7 @@ export const PrenominaPanel: React.FC<Props> = ({ periodId, status, refreshKey, 
                     <td><Badge variant="outline" className={`text-[10px] ${deliveryColor[d.estatus] || ''}`}>{d.estatus}</Badge></td>
                     <td className="text-right">{d.intentos}</td>
                     <td className="pl-3 text-muted-foreground">
-                      {d.entregado_en ? `Entregado ${new Date(d.entregado_en).toLocaleString('es-MX')}` : d.error || (d.siguiente_intento ? `Siguiente intento ${new Date(d.siguiente_intento).toLocaleTimeString('es-MX')}` : '')}
+                      {d.entregado_en ? `Entregado ${new Date(d.entregado_en).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })}` : d.error || (d.siguiente_intento ? `Siguiente intento ${new Date(d.siguiente_intento).toLocaleTimeString('es-MX')}` : '')}
                     </td>
                   </tr>
                 ))}

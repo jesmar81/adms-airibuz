@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { fechaMx } from '@/lib/utils';
 import {
   AlertTriangle, CheckCircle2, Download, FileClock, Link2, Plug, Save, Scale, ShieldCheck, Stamp, Building2,
 } from 'lucide-react';
@@ -33,7 +34,7 @@ const IntegrityTab: React.FC = () => {
   const [seals, setSeals] = useState<Seal[]>([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
-  const today = new Date().toISOString().slice(0, 10);
+  const today = fechaMx();
   const [desde, setDesde] = useState(today.slice(0, 8) + '01');
   const [hasta, setHasta] = useState(today);
   const [pin, setPin] = useState('');

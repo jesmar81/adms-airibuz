@@ -40,7 +40,7 @@ import {
 } from '@/api/overtime';
 import { getUsers } from '@/api/users';
 import type { OvertimeAuthorization, BiometricUser } from '@/types';
-import { formatDate, hm, parseHHMM } from '@/lib/utils';
+import { formatDate, hm, parseHHMM, fechaMx } from '@/lib/utils';
 
 export const OvertimeManager: React.FC = () => {
   const [records, setRecords] = useState<OvertimeAuthorization[]>([]);
@@ -58,10 +58,7 @@ export const OvertimeManager: React.FC = () => {
   // Modal State for Manual Overtime Registration
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
   const [manualUserId, setManualUserId] = useState<string>('');
-  const [manualFecha, setManualFecha] = useState<string>(() => {
-    const today = new Date();
-    return today.toISOString().split('T')[0];
-  });
+  const [manualFecha, setManualFecha] = useState<string>(() => fechaMx());
   const [manualHoras, setManualHoras] = useState<string>('1:00');
   const [manualTipo, setManualTipo] = useState<'doble' | 'triple'>('doble');
   const [manualStatus, setManualStatus] = useState<'aprobado' | 'pendiente'>('aprobado');

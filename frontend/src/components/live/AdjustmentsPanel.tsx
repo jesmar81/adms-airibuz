@@ -56,9 +56,12 @@ export const AdjustmentsPanel: React.FC<{ refreshKey?: number; onChanged?: (msg:
                 <span>
                   <strong>PIN {a.pin}</strong> · {ACCION[a.tipo_ajuste] ?? a.tipo_ajuste}:{' '}
                   <span className="font-mono">
-                    {f.toLocaleDateString('es-MX')} {f.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' })}
+                    {f.toLocaleDateString('es-MX', { timeZone: 'America/Mexico_City' })} {f.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Mexico_City' })}
                   </span>{' '}
                   como <strong>{tipo(a.sentido)}</strong>
+                  {a.con_goce_sueldo && (
+                    <span className="ml-1 rounded border border-emerald-500/40 px-1 text-[10px] text-emerald-300">resto del día: permiso con goce</span>
+                  )}
                 </span>
                 <span className="flex gap-1.5">
                   <Button size="sm" className="h-6 px-2 text-[10px] bg-emerald-600 hover:bg-emerald-500 text-white"

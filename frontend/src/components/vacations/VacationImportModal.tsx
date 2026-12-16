@@ -1,4 +1,5 @@
 import React, { useState, useRef } from 'react';
+import { fechaMx } from '@/lib/utils';
 import {
   Upload,
   Download,
@@ -39,7 +40,7 @@ export const VacationImportModal: React.FC<VacationImportModalProps> = ({
   const [pastedText, setPastedText] = useState('');
   const [parsedItems, setParsedItems] = useState<VacationInitialBalanceItem[]>([]);
   const [fileName, setFileName] = useState('');
-  const [fechaCorteDefault, setFechaCorteDefault] = useState(new Date().toISOString().substring(0, 10));
+  const [fechaCorteDefault, setFechaCorteDefault] = useState(fechaMx());
   const [isDownloading, setIsDownloading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [importResult, setImportResult] = useState<VacationImportResponse | null>(null);

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { fechaMx } from '@/lib/utils';
 import {
   Sun,
   Calendar,
@@ -58,8 +59,8 @@ export const EnterpriseVacationManager: React.FC = () => {
   // Modal Solicitud de Vacaciones
   const [isRequestOpen, setIsRequestOpen] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState<string>('');
-  const [reqFechaInicio, setReqFechaInicio] = useState(new Date().toISOString().substring(0, 10));
-  const [reqFechaFin, setReqFechaFin] = useState(new Date().toISOString().substring(0, 10));
+  const [reqFechaInicio, setReqFechaInicio] = useState(fechaMx());
+  const [reqFechaFin, setReqFechaFin] = useState(fechaMx());
   const [reqMotivo, setReqMotivo] = useState('Vacaciones Anuales');
   const [reqObservaciones, setReqObservaciones] = useState('');
   const [simResult, setSimResult] = useState<IncidentDaysCalculationResponse | null>(null);
@@ -141,7 +142,7 @@ export const EnterpriseVacationManager: React.FC = () => {
     } else if (employees.length > 0 && !selectedUserId) {
       setSelectedUserId(employees[0].biometric_user_id);
     }
-    const today = new Date().toISOString().substring(0, 10);
+    const today = fechaMx();
     setReqFechaInicio(today);
     setReqFechaFin(today);
     setReqMotivo('Vacaciones Anuales');

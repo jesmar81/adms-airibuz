@@ -94,6 +94,7 @@ def incidencias_from_days(dias: Iterable[dict], concepts: Dict[str, dict]) -> Li
                 items.append(_inc(concepts, "FALTA_JUSTIFICADA", 1, f, tipo or None))
         elif st in ("normal", "retardo", "incidencia"):
             items.append(_inc(concepts, "TIEMPO_NO_LABORADO", d.get("minutos_no_laborados", 0), f))
+            items.append(_inc(concepts, "PERMISO_CON_GOCE_MINUTOS", d.get("minutos_permiso_con_goce", 0), f))
             if d.get("minutos_retardo", 0) > 0:
                 items.append(_inc(concepts, "RETARDO", 1, f))
         elif st == "festivo_laborado":
@@ -210,6 +211,7 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
                 "minutos_retardo": int(s.retardo_minutos or 0),
                 "minutos_salida_anticipada": int(s.minutos_salida_anticipada or 0),
                 "minutos_no_laborados": int(s.minutos_no_laborados or 0),
+                "minutos_permiso_con_goce": int(s.minutos_permiso_con_goce or 0),
                 "minutos_extra_autorizados": int(s.minutos_extra_autorizados or 0),
                 "minutos_extra_dobles": int(s.minutos_extra_dobles or 0),
                 "minutos_extra_triples": int(s.minutos_extra_triples or 0),
@@ -235,6 +237,7 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
                 "minutos_programados": sum(d["minutos_programados"] for d in dias),
                 "minutos_laborados": sum(d["minutos_laborados"] for d in dias),
                 "minutos_no_laborados": sum(d["minutos_no_laborados"] for d in dias if d["estatus"] in ("normal", "retardo", "incidencia")),
+                "minutos_permiso_con_goce": sum(d["minutos_permiso_con_goce"] for d in dias),
                 "minutos_extra_dobles": sum(d["minutos_extra_dobles"] for d in dias),
                 "minutos_extra_triples": sum(d["minutos_extra_triples"] for d in dias),
                 "faltas": sum(1 for d in dias if d["estatus"] == "falta"),

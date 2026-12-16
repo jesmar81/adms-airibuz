@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import labor_law
 from app.core.config import settings
+from app.models.adjustment import AttendanceAdjustment
 from app.models.break_override import BreakScheduleOverride
 from app.models.holiday import Holiday
 from app.models.incident import EmployeeIncident
@@ -21,7 +22,7 @@ from app.schemas.attendance import STATUS_LABELS
 from app.services.attendance_calculation import (
     jornada_programada, mx_tz, pausas_del_dia, pausas_programadas, sanitize_consecutive_punches,
 )
-from app.services.punch_classifier import classify
+from app.services.punch_classifier import classify, sin_regreso
 from app.workers.tasks.summary_calculator import load_day_punches, resolve_user_shift
 
 # Orden de gravedad para la lista
@@ -133,6 +134,26 @@ async def _estado_trabajador(db, u, fecha: date, view, ahora: datetime, debounce
             pausa_abierta = d
         pausas.append(d)
 
+    # Su última checada fue salir a una pausa y no volvió (aunque ya pasó la hora de salida): sigue
+    # "no ha regresado" hasta que alguien confirme "Terminar jornada" o registre el regreso.
+    abierta = sin_regreso(c, pausas_programadas(del_dia), prog_s)
+    if abierta is not None and pausa_abierta is None:
+        nombre, ps_ = abierta
+        permitidos = next((p.minutos for p in del_dia if p.nombre == nombre), 0)
+        fuera = _mins(ps_.punch_time, ahora)
+        pausa_abierta = {"tipo": nombre, "salida": _hm(ps_.punch_time), "regreso": None, "permitidos": permitidos,
+                         "minutos": fuera, "exceso": max(0, fuera - permitidos),
+                         "debe_regresar": _hm(ps_.punch_time + timedelta(minutes=permitidos))}
+        if not any(x["tipo"] == nombre for x in pausas):
+            pausas.append(pausa_abierta)
+    if pausa_abierta is not None:
+        pend = (await db.execute(select(AttendanceAdjustment.id).where(
+            AttendanceAdjustment.pin == u.pin, AttendanceAdjustment.status == "pendiente",
+            AttendanceAdjustment.tipo_ajuste == "editar", AttendanceAdjustment.sentido == 1,
+            AttendanceAdjustment.attendance_log_id.in_([p.id for p in punches if getattr(p, "id", None)]),
+        ))).first()
+        pausa_abierta["fin_jornada_por_aprobar"] = pend is not None
+
     faltantes = [f for f in c.faltantes if f not in ("entrada", "salida")
                  and not (pausa_abierta and f == f"{pausa_abierta['tipo']}:regreso")]
     if c.entrada is None and not punches:
@@ -140,10 +161,10 @@ async def _estado_trabajador(db, u, fecha: date, view, ahora: datetime, debounce
             estado = "no_se_presento"
         else:
             estado = "no_ha_llegado" if ahora > prog_e + timedelta(minutes=tolerancia) else "por_llegar"
-    elif c.salida is not None:
-        estado = "salio"
     elif pausa_abierta is not None:
         estado = "no_ha_regresado" if pausa_abierta["exceso"] > 0 else "en_pausa"
+    elif c.salida is not None:
+        estado = "salio"
     elif faltantes or c.entrada is None:
         estado = "checada_faltante"
     elif ahora > prog_s + MARGEN_SALIDA:

@@ -1,3 +1,5 @@
+from typing import Optional
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -21,6 +23,10 @@ class Settings(BaseSettings):
     DATABASE_URL: str = Field(
         default="postgresql+asyncpg://adms_user:adms_secure_password_2026@db:5432/adms_db",
         description="URL asíncrona de conexión a PostgreSQL",
+    )
+    MIGRATION_DATABASE_URL: Optional[str] = Field(
+        default=None,
+        description="URL del DUEÑO de la base, solo para Alembic. La aplicación usa DATABASE_URL (rol sin privilegios).",
     )
     DATABASE_URL_SYNC: str = Field(
         default="postgresql://adms_user:adms_secure_password_2026@db:5432/adms_db",

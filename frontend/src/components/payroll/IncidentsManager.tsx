@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { fechaMx, formatDate } from '@/lib/utils';
 import {
   FileText,
   Plus,
@@ -63,8 +64,8 @@ export const IncidentsManager: React.FC = () => {
   // Formulario de nueva incidencia
   const [formUserId, setFormUserId] = useState('');
   const [formTipo, setFormTipo] = useState('incapacidad_enfermedad_general');
-  const [formFechaInicio, setFormFechaInicio] = useState(new Date().toISOString().substring(0, 10));
-  const [formFechaFin, setFormFechaFin] = useState(new Date().toISOString().substring(0, 10));
+  const [formFechaInicio, setFormFechaInicio] = useState(fechaMx());
+  const [formFechaFin, setFormFechaFin] = useState(fechaMx());
   const [formFolioImss, setFormFolioImss] = useState('');
   const [formRamoSeguro, setFormRamoSeguro] = useState('enfermedad_general');
   const [formControlIncapacidad, setFormControlIncapacidad] = useState('inicial');
@@ -236,8 +237,8 @@ export const IncidentsManager: React.FC = () => {
   const resetForm = () => {
     setFormUserId('');
     setFormTipo('incapacidad_enfermedad_general');
-    setFormFechaInicio(new Date().toISOString().substring(0, 10));
-    setFormFechaFin(new Date().toISOString().substring(0, 10));
+    setFormFechaInicio(fechaMx());
+    setFormFechaFin(fechaMx());
     setFormFolioImss('');
     setFormRamoSeguro('enfermedad_general');
     setFormControlIncapacidad('inicial');
@@ -645,7 +646,7 @@ export const IncidentsManager: React.FC = () => {
                   <TableCell className="font-sans text-[11px] text-muted-foreground">
                     <div>{inc.registrado_por}</div>
                     <div className="text-[9px] opacity-70">
-                      {new Date(inc.created_at).toLocaleDateString()}
+                      {formatDate(inc.created_at)}
                     </div>
                   </TableCell>
                   <TableCell className="text-right">

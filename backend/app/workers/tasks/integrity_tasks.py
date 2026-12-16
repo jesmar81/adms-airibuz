@@ -25,7 +25,7 @@ def _tsa_urls():
 async def create_seal_async(motivo: str = "diario", force: bool = False) -> Optional[str]:
     """Crea un sello sobre la cabeza actual de la bitácora (si hay eventos nuevos) y lo envía a la TSA."""
     async with AsyncWorkerSessionLocal() as db:
-        head = (await db.execute(text("SELECT last_seq, last_hash FROM integrity_ledger_head WHERE id = 1 FOR UPDATE"))).mappings().first()
+        head = (await db.execute(text("SELECT last_seq, last_hash FROM integrity_ledger_head WHERE id = 1"))).mappings().first()
         prev = (await db.execute(text("SELECT coalesce(max(to_seq), 0) AS s FROM integrity_seals"))).mappings().first()
         if head is None or head["last_seq"] == 0:
             return None

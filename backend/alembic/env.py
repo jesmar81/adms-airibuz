@@ -19,7 +19,8 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Overwrite sqlalchemy.url with dynamic settings from Pydantic
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# Las migraciones corren con el dueño de la base; la aplicación usa un rol sin privilegios.
+config.set_main_option("sqlalchemy.url", settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL)
 
 # add your model's MetaData object here
 # for 'autogenerate' support

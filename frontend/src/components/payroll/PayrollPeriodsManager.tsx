@@ -310,7 +310,7 @@ export const PayrollPeriodsManager: React.FC = () => {
               </h2>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Consolidación de incidencias, cálculo de días pagaderos LFT y exportación a CONTPAQi / Aspel NOI
+              Consolidación semanal de tiempos e incidencias y envío a la nómina (Frappe) por webhook
             </p>
           </div>
 

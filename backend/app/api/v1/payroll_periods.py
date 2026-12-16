@@ -19,6 +19,7 @@ from app.schemas.payroll_period import (
     PayrollPeriodDetailResponse,
     PayrollPeriodResponse,
 )
+from app.core.hoy import hoy_mx
 
 router = APIRouter(prefix="/payroll-periods", tags=["Periodos de Nómina"])
 
@@ -110,7 +111,7 @@ async def create_weekly_period(
     from app.core.labor_law import week_start_for
     from app.services.app_settings import get_week_start
 
-    f = fecha or date.today()
+    f = fecha or hoy_mx()
     ini = week_start_for(f, await get_week_start(db))
     fin = ini + timedelta(days=6)
     await _validate_new_period(db, "semanal", ini, fin)

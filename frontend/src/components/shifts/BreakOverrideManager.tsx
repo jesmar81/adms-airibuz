@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { fechaMx } from '@/lib/utils';
 import { Coffee, Utensils, Plus, CheckCircle, XCircle, Trash2, ShieldCheck, Clock, AlertCircle } from 'lucide-react';
 import {
   Table,
@@ -32,7 +33,7 @@ export const BreakOverrideManager: React.FC = () => {
   const [scope, setScope] = useState<'user' | 'shift'>('user');
   const [selectedUserId, setSelectedUserId] = useState<string>('');
   const [selectedShiftId, setSelectedShiftId] = useState<string>('');
-  const [fecha, setFecha] = useState(new Date().toISOString().substring(0, 10));
+  const [fecha, setFecha] = useState(fechaMx());
   const [tipo, setTipo] = useState<'descanso' | 'comida'>('descanso');
   const [horaInicio, setHoraInicio] = useState('11:30');
   const [horaFin, setHoraFin] = useState('11:40');
@@ -83,7 +84,7 @@ export const BreakOverrideManager: React.FC = () => {
       setMinutos(60);
     }
     setMotivo('');
-    setFecha(new Date().toISOString().substring(0, 10));
+    setFecha(fechaMx());
     setIsModalOpen(true);
   };
 

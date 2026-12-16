@@ -43,7 +43,7 @@ const AppContent: React.FC = () => {
     setSoundEnabled,
     clearFeed,
     reconnect,
-  } = useLiveAttendance(100);
+  } = useLiveAttendance(100, isAuthenticated);
 
   if (!isAuthenticated) {
     return <LoginPage />;

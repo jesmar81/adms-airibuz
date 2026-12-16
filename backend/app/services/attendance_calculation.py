@@ -16,7 +16,7 @@ import logging
 import zoneinfo
 
 from app.core import labor_law
-from app.services.punch_classifier import PausaProgramada, classify
+from app.services.punch_classifier import PausaProgramada, classify, sin_regreso
 from app.models.attendance import AttendanceLog
 from app.models.break_override import BreakScheduleOverride
 from app.models.holiday import Holiday
@@ -54,6 +54,7 @@ class CalculationResult:
     retardo_minutos: int = 0
     minutos_salida_anticipada: int = 0
     minutos_no_laborados: int = 0
+    minutos_permiso_con_goce: int = 0
     notes: Optional[str] = None
     tipo_incidencia: Optional[str] = None
     numero_incapacidad_imss: Optional[str] = None
@@ -225,25 +226,27 @@ class AttendanceCalculationEngine:
         # ¿Qué checada es cada una? Con horario de pausas se identifican entrada, salida/regreso de cada
         # pausa y salida (app.services.punch_classifier). Sin horario: primera = entrada, última = salida.
         faltan: List[str] = []
+        pausa_sin_regreso: Optional[str] = None
+        permiso_con_goce = False
         detalle_pausas: Optional[List[dict]] = None
         if programadas and prog_entrada is not None and punches:
             cls_ = classify(punches, prog_entrada, prog_salida, programadas)
             entrada_punch, salida_punch = cls_.entrada, cls_.salida
             faltan = [f for f in cls_.faltantes if f != "salida"]
-            # Salió a una pausa y ya no volvió a checar: esa salida es su fin de jornada.
-            if salida_punch is None:
-                abiertas = [pr for pr in cls_.pausas if pr.salida is not None and pr.regreso is None]
-                if abiertas:
-                    ultima = max(abiertas, key=lambda pr: pr.salida.punch_time)
-                    salida_punch = ultima.salida
-                    faltan = [f for f in faltan if f != f"{ultima.nombre}:regreso"]
-                    notes = _add(notes, f"Salió a {ultima.nombre} a las {ultima.salida.punch_time.astimezone(mx_tz):%H:%M} y no regresó")
-            elif not any(pr.salida or pr.regreso for pr in cls_.pausas):
-                # Su última checada cayó en el horario de una pausa: salió a ella y ya no regresó.
-                sp = salida_punch.punch_time
-                en_pausa = next((pp for pp in programadas if pp.inicio - timedelta(minutes=15) <= sp <= pp.fin), None)
-                if en_pausa is not None and sp < prog_salida:
-                    notes = _add(notes, f"Salió a {en_pausa.nombre} a las {sp.astimezone(mx_tz):%H:%M} y no regresó")
+            # Salió a una pausa y ya no volvió a checar: se calcula como fin de jornada, pero el día queda
+            # pendiente hasta que alguien lo confirme ("Terminar jornada") o registre el regreso.
+            abierta = sin_regreso(cls_, programadas, prog_salida)
+            if abierta is not None:
+                pausa_sin_regreso, punch_pausa = abierta
+                if salida_punch is None:
+                    salida_punch = punch_pausa
+                faltan = [f for f in faltan if f != f"{pausa_sin_regreso}:regreso"]
+                notes = _add(notes, f"Salió a {pausa_sin_regreso} a las {punch_pausa.punch_time.astimezone(mx_tz):%H:%M} y no regresó")
+            elif (salida_punch is not None and getattr(salida_punch, "is_manual", False)
+                  and salida_punch.punch_time < prog_salida):
+                notes = _add(notes, "Fin de jornada definido por ajuste"
+                          + (f": {salida_punch.manual_reason}" if getattr(salida_punch, "manual_reason", None) else ""))
+                permiso_con_goce = bool(getattr(salida_punch, "permiso_con_goce", False))
             exceso_pausa = sum(pr.exceso for pr in cls_.pausas)
             for pr in cls_.pausas:
                 if pr.exceso:
@@ -386,9 +389,20 @@ class AttendanceCalculationEngine:
         retardo_desc = _sin_pausas(retardo, (_m(prog_entrada), _m(entrada_dt)), pausas) if retardo else 0
         salida_desc = _sin_pausas(salida_ant, (_m(salida_dt), _m(prog_salida)), pausas) if salida_ant else 0
         laborados, comida_real = lapso(entrada_dt, salida_dt)
+        # Permiso con goce de sueldo desde su salida: ese tiempo no se descuenta, se informa aparte.
+        minutos_permiso = 0
+        if permiso_con_goce and salida_desc:
+            minutos_permiso, salida_desc = salida_desc, 0
+            notes = _add(notes, f"Permiso con goce de sueldo desde las {salida_dt:%H:%M} ({minutos_permiso} mins, no se descuentan)")
+
+        tipo_inc = None
+        if pausa_sin_regreso is not None:
+            status, tipo_inc = SummaryStatus.PENDIENTE_REVISION, "sin_regreso_pausa"
+            notes = _add(notes, f"Pendiente: confirmar con 'Terminar jornada' (permiso o no regresó) o registrar el regreso de {pausa_sin_regreso}")
 
         return CalculationResult(
             status=status,
+            tipo_incidencia=tipo_inc,
             entrada=entrada_punch.punch_time,
             salida=salida_dt,
             minutos_programados=programados,
@@ -397,6 +411,7 @@ class AttendanceCalculationEngine:
             retardo_minutos=retardo,
             minutos_salida_anticipada=salida_ant,
             minutos_no_laborados=max(0, retardo_desc + salida_desc + exceso_pausa - repuestos),
+            minutos_permiso_con_goce=minutos_permiso,
             notes=notes,
             con_goce_sueldo=True,
             salida_automatica_aplicada=salida_auto,

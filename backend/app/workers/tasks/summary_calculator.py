@@ -28,6 +28,7 @@ from app.services.app_settings import get_week_start
 from app.core import labor_law
 from app.core.config import settings
 from app.workers.celery_app import celery_app
+from app.core.hoy import hoy_mx
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,10 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
     4. Detección de tiempo extra posterior a la salida (queda pendiente de autorizar).
     5. Clasificación semanal de horas extra autorizadas (dobles/triples). Todo en minutos.
     """
+    if target_date > hoy_mx():
+        # Un día que todavía no llega no tiene faltas ni asistencias que calcular.
+        logger.warning(f"Cálculo omitido: {target_date} es posterior a hoy ({hoy_mx()}) en hora de México.")
+        return
     async with AsyncWorkerSessionLocal() as db:
         mx_tz = zoneinfo.ZoneInfo("America/Mexico_City")
 
@@ -174,6 +179,7 @@ async def calculate_daily_summary_async(target_date: date, employee_pin: Optiona
                 pausas=calc_res.pausas,
                 minutos_salida_anticipada=calc_res.minutos_salida_anticipada,
                 minutos_no_laborados=calc_res.minutos_no_laborados,
+                minutos_permiso_con_goce=calc_res.minutos_permiso_con_goce,
                 minutos_extra_autorizados=minutos_extra_aut,
                 status=calc_res.status,
                 incident_id=active_incident.id if active_incident else None,
@@ -270,10 +276,12 @@ async def apply_approved_adjustments(db, pin: str, punches: list, start_dt: date
         t = a.fecha_hora_ajuste
         t_cmp = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
         if start_dt <= t_cmp <= end_dt:
-            result.append(AttendanceLog(
+            virtual = AttendanceLog(
                 id=None, pin=pin, punch_time=t_cmp, status=a.sentido, verify_mode=0,
                 raw_line=f"AJUSTE\t{a.id}", is_manual=True, manual_reason=a.motivo,
-            ))
+            )
+            virtual.permiso_con_goce = bool(getattr(a, "con_goce_sueldo", False)) and a.sentido == 1
+            result.append(virtual)
     result.sort(key=lambda p: p.punch_time)
     return result
 
@@ -348,6 +356,6 @@ async def recalculate_week_overtime(db, user: BiometricUser, any_date: date, wee
 @celery_app.task(name="calculate_daily_summary_task")
 def calculate_daily_summary_task(fecha_iso: Optional[str] = None) -> str:
     """Tarea Celery periódica ejecutada para cerrar la jornada."""
-    target = date.fromisoformat(fecha_iso) if fecha_iso else date.today()
+    target = date.fromisoformat(fecha_iso) if fecha_iso else hoy_mx()
     asyncio.run(calculate_daily_summary_async(target))
     return f"Calculated summary for {target}"

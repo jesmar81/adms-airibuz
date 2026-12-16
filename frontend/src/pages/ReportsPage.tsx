@@ -1,4 +1,4 @@
-import { hm } from '@/lib/utils';
+import { hm, fechaMx } from '@/lib/utils';
 import React, { useState, useEffect } from 'react';
 import {
   FileSpreadsheet,
@@ -30,7 +30,7 @@ export const ReportsPage: React.FC = () => {
   // State for daily summaries tab
   const [summaries, setSummaries] = useState<AttendanceSummary[]>([]);
   const [startDate, setStartDate] = useState('2026-09-01');
-  const [endDate, setEndDate] = useState(new Date().toISOString().substring(0, 10));
+  const [endDate, setEndDate] = useState(fechaMx());
   const [pin, setPin] = useState('');
   const [status, setStatus] = useState<SummaryStatus | 'all'>('all');
   const [isRecalculating, setIsRecalculating] = useState(false);
@@ -86,7 +86,7 @@ export const ReportsPage: React.FC = () => {
             </h1>
           </div>
           <p className="text-xs text-muted-foreground mt-1">
-            Periodos semanales/quincenales, layouts para CONTPAQi Nóminas & Aspel NOI, kardex diario y auditoría de checadas
+            Periodos semanales (lunes a domingo), pre-nómina, envío a Frappe, kardex diario y auditoría de checadas
           </p>
         </div>
 
@@ -106,7 +106,7 @@ export const ReportsPage: React.FC = () => {
           }`}
         >
           <Calendar className="h-4 w-4" />
-          <span>Periodos & Layouts CONTPAQi / NOI</span>
+          <span>Periodos semanales y pre-nómina</span>
         </button>
 
         <button
