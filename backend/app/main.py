@@ -38,20 +38,23 @@ app = FastAPI(
     description="Motor del Protocolo ADMS/PUSH para ZKTeco SilkFP-100TA con FastAPI, Celery y PostgreSQL",
     version="1.0.0",
     lifespan=lifespan,
-    docs_url="/api/docs",
-    redoc_url="/api/redoc",
-    openapi_url="/api/openapi.json",
+    # En producción no se publica la documentación interactiva de la API.
+    docs_url=None if settings.es_produccion else "/api/docs",
+    redoc_url=None if settings.es_produccion else "/api/redoc",
+    openapi_url=None if settings.es_produccion else "/api/openapi.json",
 )
 
 # Configuración CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
-)
+_origenes = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+if _origenes:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_origenes,
+        allow_credentials="*" not in _origenes,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["Content-Disposition"],
+    )
 
 # Montar Rutas del Motor ADMS (/iclock/cdata, /iclock/getrequest, /iclock/devicecmd)
 app.include_router(adms_router)

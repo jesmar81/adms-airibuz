@@ -32,6 +32,8 @@ import {
   TableCell,
 } from '@/components/ui/table';
 import { useAuth } from '@/context/AuthContext';
+import { MfaAccountCard } from '@/components/security/MfaAccountCard';
+import { restablecerMfaUsuario } from '@/api/mfa';
 import {
   getSystemUsers,
   createSystemUser,
@@ -250,6 +252,17 @@ export const SecurityPage: React.FC = () => {
     }
   };
 
+  const handleResetMfa = async (u: SystemUser) => {
+    if (!confirm(`¿Quitar la doble verificación de ${u.username}? Úsalo si perdió su celular y sus códigos de recuperación. Tendrá que configurarla de nuevo al entrar.`)) return;
+    try {
+      const r = await restablecerMfaUsuario(u.id);
+      alert(r.message);
+      loadUsers();
+    } catch (err: any) {
+      alert(err?.data?.detail || err.message || 'Error al restablecer');
+    }
+  };
+
   const handleDeleteUser = async (u: SystemUser) => {
     if (!confirm(`¿Está seguro de eliminar al usuario ${u.username}? Esta acción no se puede deshacer.`)) {
       return;
@@ -399,7 +412,7 @@ export const SecurityPage: React.FC = () => {
             }`}
           >
             <Lock className="h-3.5 w-3.5" />
-            Mi Contraseña
+            Mi Cuenta
           </button>
         </div>
       </div>
@@ -516,6 +529,12 @@ export const SecurityPage: React.FC = () => {
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground font-mono">
                         {u.last_login_at ? u.last_login_at.replace('T', ' ').substring(0, 16) : 'Sin accesos'}
+                        <div className="font-sans text-[10px] mt-0.5">
+                          {u.mfa_activo
+                            ? <span className="text-emerald-400">Doble verificación ✓</span>
+                            : <span className="text-amber-400">Sin doble verificación</span>}
+                          {u.bloqueado_hasta && new Date(u.bloqueado_hasta) > new Date() && <span className="text-rose-400"> · Bloqueado</span>}
+                        </div>
                       </TableCell>
                       <TableCell className="text-right space-x-1">
                         {can('security', 'update') && (
@@ -527,6 +546,17 @@ export const SecurityPage: React.FC = () => {
                             title="Editar usuario y permisos"
                           >
                             <Edit className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        {can('security', 'update') && u.id !== currentUser?.id && (u.mfa_activo || (u.bloqueado_hasta && new Date(u.bloqueado_hasta) > new Date())) && (!u.is_superadmin || isSuperAdmin()) && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => handleResetMfa(u)}
+                            className="h-7 px-2 text-[10px] text-amber-400 hover:text-amber-300"
+                            title="Restablecer doble verificación y desbloquear"
+                          >
+                            Restablecer 2FA
                           </Button>
                         )}
                         {can('security', 'delete') && u.id !== currentUser?.id && (!u.is_superadmin || isSuperAdmin()) && (
@@ -666,6 +696,7 @@ export const SecurityPage: React.FC = () => {
       {/* PESTAÑA 3: CAMBIO DE CONTRASEÑA CON ARGON2 */}
       {activeTab === 'password' && (
         <div className="max-w-xl mx-auto space-y-4">
+          <MfaAccountCard />
           <Card className="border-border/80 bg-card/80 backdrop-blur-xl shadow-md">
             <CardHeader className="pb-3 border-b border-border/50">
               <CardTitle className="text-base font-semibold flex items-center gap-2">

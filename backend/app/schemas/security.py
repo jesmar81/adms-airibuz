@@ -33,6 +33,8 @@ class SystemUserResponse(BaseModel):
     can_view_sensitive: bool
     permissions: Dict[str, List[str]] = Field(default_factory=dict)
     last_login_at: Optional[datetime] = None
+    mfa_activo: bool = False
+    bloqueado_hasta: Optional[datetime] = None
     created_at: datetime
     updated_at: datetime
 

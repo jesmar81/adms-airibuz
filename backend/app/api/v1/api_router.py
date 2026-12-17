@@ -19,6 +19,8 @@ from app.api.v1.prenomina import router as prenomina_router
 from app.api.v1.integrity import router as integrity_router
 from app.api.v1.correcciones import router as correcciones_router
 from app.api.v1.empleados_frappe import router as empleados_frappe_router
+from app.api.v1.alertas import router as alertas_router
+from app.api.v1.privacidad import router as privacidad_router
 
 api_v1_router = APIRouter(prefix="/api/v1")
 
@@ -42,3 +44,5 @@ api_v1_router.include_router(prenomina_router)
 api_v1_router.include_router(integrity_router)
 api_v1_router.include_router(correcciones_router)
 api_v1_router.include_router(empleados_frappe_router)
+api_v1_router.include_router(alertas_router)
+api_v1_router.include_router(privacidad_router)

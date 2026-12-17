@@ -90,6 +90,9 @@ export interface CompanyData {
   empresa_registro_patronal: string;
   centro_trabajo: string;
   centro_domicilio: string;
+  privacidad_responsable?: string;
+  privacidad_correo?: string;
+  privacidad_telefono?: string;
 }
 export const getCompany = () => apiClient<CompanyData>('/settings/empresa');
 export const putCompany = (data: CompanyData) =>

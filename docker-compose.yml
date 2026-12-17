@@ -41,6 +41,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./backend:/app
+      - ./backups:/backups:ro
     env_file: .env
     environment:
       # Hora de México en logs y en cualquier cálculo del sistema (sin horario de verano desde 2022).
@@ -62,6 +63,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./backend:/app
+      - ./backups:/backups:ro
     command: celery -A app.workers.celery_app worker -l INFO -c 4
     env_file: .env
     environment:
@@ -88,6 +90,26 @@ services:
       TZ: America/Mexico_City
     depends_on:
       redis:
+        condition: service_healthy
+
+  # Respaldo diario de la base en ./backups; conserva los últimos RESPALDO_DIAS días (15).
+  backup:
+    image: postgres:16-alpine
+    container_name: adms_backup
+    restart: unless-stopped
+    # Los respaldos quedan a nombre del usuario del servidor (no de root), solo legibles por él.
+    user: "${RESPALDO_UID:-1000}:${RESPALDO_GID:-1000}"
+    entrypoint: ["/bin/sh", "/respaldo.sh"]
+    env_file: .env
+    environment:
+      TZ: America/Mexico_City
+      RESPALDO_HORA: ${RESPALDO_HORA:-02:30}
+      RESPALDO_DIAS: ${RESPALDO_DIAS:-15}
+    volumes:
+      - ./backups:/backups
+      - ./scripts/respaldo.sh:/respaldo.sh:ro
+    depends_on:
+      db:
         condition: service_healthy
 
   frontend:

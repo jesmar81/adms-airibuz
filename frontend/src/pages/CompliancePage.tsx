@@ -18,6 +18,7 @@ import {
 } from '@/api/prenomina';
 import { DIAS, getWeekStart, putWeekStart } from '@/api/labor';
 import { LaborCompliancePanel } from '@/components/shifts/LaborCompliancePanel';
+import { PrivacyPanel } from '@/components/privacy/PrivacyPanel';
 
 const EVENTOS = ['prenomina.tiempos', 'prenomina.incidencias', 'prenomina.cierre', 'correccion.resuelta'];
 const card = 'rounded-xl border border-border/80 bg-card p-4 space-y-3';
@@ -402,7 +403,7 @@ const VerifyDocument: React.FC = () => {
 const SettingsTab: React.FC = () => {
   const { can } = useAuth();
   const [dow, setDow] = useState(1);
-  const [empresa, setEmpresa] = useState<CompanyData>({ empresa_nombre: '', empresa_rfc: '', empresa_registro_patronal: '', centro_trabajo: '', centro_domicilio: '' });
+  const [empresa, setEmpresa] = useState<CompanyData>({ empresa_nombre: '', empresa_rfc: '', empresa_registro_patronal: '', centro_trabajo: '', centro_domicilio: '', privacidad_responsable: '', privacidad_correo: '', privacidad_telefono: '' });
   const setE = (k: keyof CompanyData) => (e: React.ChangeEvent<HTMLInputElement>) => setEmpresa(p => ({ ...p, [k]: e.target.value }));
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   useEffect(() => {
@@ -428,6 +429,9 @@ const SettingsTab: React.FC = () => {
           <label>Registro patronal IMSS<br /><input className={`${input} w-36 font-mono uppercase`} maxLength={13} value={empresa.empresa_registro_patronal} onChange={setE('empresa_registro_patronal')} /></label>
           <label>Centro de trabajo<br /><input className={`${input} w-48`} value={empresa.centro_trabajo} onChange={setE('centro_trabajo')} /></label>
           <label>Domicilio del centro<br /><input className={`${input} w-80`} value={empresa.centro_domicilio} onChange={setE('centro_domicilio')} /></label>
+          <label>Responsable de datos personales<br /><input className={`${input} w-64`} placeholder="Ej. Departamento de Recursos Humanos" value={empresa.privacidad_responsable || ''} onChange={setE('privacidad_responsable')} /></label>
+          <label>Correo para solicitudes ARCO<br /><input type="email" className={`${input} w-56`} value={empresa.privacidad_correo || ''} onChange={setE('privacidad_correo')} /></label>
+          <label>Teléfono<br /><input className={`${input} w-36`} value={empresa.privacidad_telefono || ''} onChange={setE('privacidad_telefono')} /></label>
           <Button size="sm" disabled={!can('payroll', 'update')} onClick={() => putCompany(empresa).then(r => { setEmpresa(r); setMsg({ text: 'Datos del patrón guardados (quedan en la bitácora).', ok: true }); }).catch(e => setMsg({ text: e.message, ok: false }))}>Guardar</Button>
         </div>
         <p className="text-[11px] text-muted-foreground">
@@ -454,10 +458,12 @@ export const CompliancePage: React.FC = () => {
           <TabsTrigger value="integridad" className="text-xs">Integridad y registro</TabsTrigger>
           <TabsTrigger value="integracion" className="text-xs">Integración con nómina</TabsTrigger>
           <TabsTrigger value="parametros" className="text-xs">Parámetros y jornada</TabsTrigger>
+          <TabsTrigger value="privacidad" className="text-xs">Privacidad</TabsTrigger>
         </TabsList>
         <TabsContent value="integridad" className="mt-4"><IntegrityTab /></TabsContent>
         <TabsContent value="integracion" className="mt-4"><IntegrationTab /></TabsContent>
         <TabsContent value="parametros" className="mt-4"><SettingsTab /></TabsContent>
+        <TabsContent value="privacidad" className="mt-4"><PrivacyPanel /></TabsContent>
       </Tabs>
     </div>
   );

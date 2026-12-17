@@ -8,6 +8,7 @@ from app.core.permissions import get_effective_permissions
 class LoginRequest(BaseModel):
     username: str
     password: str
+    codigo: Optional[str] = Field(None, description="Código de 6 dígitos de la app autenticadora o código de recuperación")
 
 
 class ChangePasswordRequest(BaseModel):
@@ -25,6 +26,8 @@ class UserProfile(BaseModel):
     can_view_sensitive: bool = False
     permissions: Dict[str, List[str]] = Field(default_factory=dict)
     last_login_at: Optional[datetime] = None
+    mfa_activo: bool = False
+    mfa_pendiente: bool = False  # administrador que todavía no configura la doble verificación
 
     model_config = {"from_attributes": True}
 

@@ -32,6 +32,12 @@ ESTATUS = {
     "dia_libre": "Descanso", "justificado": "Justificado", "festivo": "Festivo",
     "festivo_laborado": "Festivo laborado", "pendiente_revision": "Pendiente",
 }
+# Etiquetas cortas para que cada día quepa en un renglón y la hoja (con firma) no se parta en dos páginas.
+INCIDENCIA_CORTA = {
+    "incapacidad_enfermedad_general": "Incapacidad EG", "incapacidad_riesgo_trabajo": "Incapacidad RT",
+    "incapacidad_maternidad": "Incapacidad mat.", "permiso_con_goce": "Permiso c/goce",
+    "permiso_sin_goce": "Permiso s/goce", "falta_injustificada": "Falta",
+}
 TIPOS = {"percepcion": "Percepción", "deduccion": "Deducción", "informativo": "Informativo"}
 UNIDADES = {"dias": ("día", "días"), "eventos": ("evento", "eventos")}
 PAUSA_NOMBRE = {"comida": "Comida", "descanso": "Descanso"}  # nombres con que el sistema define las pausas
@@ -188,7 +194,7 @@ def _employee_story(payload: dict, payload_hash: str, emp: dict, ack: Optional[P
                 otras.append(t_ + ("*" if t_ in manuales else ""))
         estatus = ESTATUS.get(d["estatus"], d["estatus"])
         if d.get("tipo_incidencia") and d["estatus"] in ("justificado",):
-            estatus = d["tipo_incidencia"].replace("_", " ").capitalize()
+            estatus = INCIDENCIA_CORTA.get(d["tipo_incidencia"], d["tipo_incidencia"].replace("_", " ").capitalize())
         fila += [salida, Paragraph(" ".join(otras) or "—", small), _hm(d["minutos_laborados"]), _hm(d["minutos_retardo"]),
                  _hm(d["minutos_no_laborados"] if d["estatus"] in ("normal", "retardo", "incidencia") else 0),
                  _hm(d["minutos_extra_dobles"]), _hm(d["minutos_extra_triples"]), Paragraph(estatus, small)]
@@ -223,7 +229,8 @@ def _employee_story(payload: dict, payload_hash: str, emp: dict, ack: Optional[P
     story.append(tbl)
     story.append(Paragraph(
         "Horas reales de checada; tiempos en horas:minutos. * = checada manual autorizada. "
-        "† = hora corregida por un ajuste autorizado (la checada original se conserva en el registro).", small))
+        "† = hora corregida por un ajuste autorizado (la checada original se conserva en el registro). "
+        "EG = enfermedad general, RT = riesgo de trabajo; c/goce y s/goce = con y sin goce de sueldo.", small))
     story.append(Spacer(1, 4))
 
     if emp.get("resumen_incidencias"):

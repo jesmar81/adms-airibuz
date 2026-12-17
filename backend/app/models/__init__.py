@@ -19,6 +19,8 @@ from app.models.api_key import APIKeyModel
 from app.models.shift_day_schedule import ShiftDaySchedule
 from app.models.app_setting import AppSetting
 from app.models.prenomina import PayrollPeriodSnapshot, PayrollConcept, WebhookEndpoint, WebhookDelivery, PayrollAcknowledgment, CorrectionRequest
+from app.models.system_alert import SystemAlert
+from app.models.privacy_consent import PrivacyConsent
 
 __all__ = [
     "Base",
@@ -55,4 +57,5 @@ __all__ = [
     "WebhookEndpoint",
     "WebhookDelivery",
     "PayrollAcknowledgment", "CorrectionRequest",
+    "SystemAlert", "PrivacyConsent",
 ]

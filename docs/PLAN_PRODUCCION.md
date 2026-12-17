@@ -30,6 +30,24 @@ Errores corregidos durante la prueba:
 
 ## Fase 2: servidor de producción (17 al 22 de diciembre)
 
+**Actualización del 17 de diciembre.** El paquete de producción está listo y probado; ver `docs/DESPLIEGUE_PRODUCCION.md`.
+Resuelve los puntos 1 a 5 y 7 de esta fase y la doble verificación de administradores:
+
+- instalador de un paso;
+- claves nuevas generadas al azar;
+- relojes y pantalla web en puertos separados;
+- Caddy para HTTPS;
+- respaldos diarios con 15 días de conservación;
+- avisos en pantalla;
+- Google Authenticator;
+- bloqueo por intentos fallidos.
+
+Siguen pendientes:
+- la copia de los respaldos fuera del servidor;
+- la segunda TSA;
+- la pila del reloj;
+- la red de los relojes.
+
 **Decisión pendiente:** dónde va a correr el sistema. La recomendación es un equipo dentro de la planta, en la misma red
 que los relojes: no depende de internet para registrar checadas y los relojes no quedan expuestos fuera de la planta.
 

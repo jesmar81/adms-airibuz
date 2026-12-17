@@ -85,6 +85,8 @@ async def list_system_users(
                 can_view_sensitive=u.can_view_sensitive,
                 permissions=effective,
                 last_login_at=u.last_login_at,
+                mfa_activo=u.mfa_activo,
+                bloqueado_hasta=u.bloqueado_hasta,
                 created_at=u.created_at,
                 updated_at=u.updated_at,
             )
@@ -264,6 +266,31 @@ async def delete_system_user(
     await db.delete(user)
     await db.commit()
     return {"success": True, "message": f"Usuario '{user.username}' eliminado exitosamente"}
+
+
+@router.post("/users/{user_id}/2fa/restablecer", status_code=status.HTTP_200_OK)
+async def reset_user_mfa(
+    user_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("security", "update")),
+):
+    """
+    Quita la doble verificación de otra cuenta (celular perdido y sin códigos de recuperación). Si la cuenta es
+    de administrador, en su siguiente inicio de sesión tendrá que configurarla de nuevo. También la desbloquea.
+    """
+    if user_id == current_user.id:
+        raise HTTPException(status_code=400, detail="No puede restablecer su propia doble verificación; pídaselo a otro administrador.")
+    user = await db.get(UserProfileModel, user_id)
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado")
+    if user.is_superadmin and not current_user.is_superadmin:
+        raise HTTPException(status_code=403, detail="Solo un superadministrador puede restablecer a otro superadministrador.")
+    from app.services import mfa
+
+    mfa.desactivar(user)
+    mfa.registrar_exito(user)
+    await db.commit()
+    return {"success": True, "message": f"Doble verificación de '{user.username}' restablecida."}
 
 
 # =========================================================================

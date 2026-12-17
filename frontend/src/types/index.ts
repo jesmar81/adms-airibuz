@@ -284,6 +284,8 @@ export interface AuthUser {
   can_view_sensitive?: boolean;
   permissions?: Record<string, string[]>;
   last_login_at?: string | null;
+  mfa_activo?: boolean;
+  mfa_pendiente?: boolean;
 }
 
 export interface SystemUser {
@@ -296,6 +298,8 @@ export interface SystemUser {
   can_view_sensitive: boolean;
   permissions: Record<string, string[]>;
   last_login_at: string | null;
+  mfa_activo?: boolean;
+  bloqueado_hasta?: string | null;
   created_at: string;
   updated_at: string;
 }

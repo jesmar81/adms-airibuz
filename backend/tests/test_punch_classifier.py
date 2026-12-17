@@ -44,6 +44,17 @@ def test_classification(horas, esperado):
     assert resumen(classify(checadas(*horas), T(8), T(17, 30), PAUSAS)) == esperado
 
 
+def test_short_break_returning_on_time_is_a_break():
+    # Descanso programado de 15 min (10:00-10:15): regresar a los 14 es una pausa válida, no una checada repetida.
+    c = classify(checadas((8, 0), (10, 0), (10, 14), (17, 30)), T(8), T(17, 30), PAUSAS)
+    assert resumen(c)[2]["descanso"] == ("10:00", "10:14", 0) and c.ignoradas == []
+
+
+def test_min_pause_is_proportional():
+    from app.services.punch_classifier import min_pausa
+    assert (min_pausa(15), min_pausa(20), min_pausa(60), min_pausa(5)) == (5, 6, 15, 3)
+
+
 def test_repeated_punch_is_ignored():
     c = classify(checadas((8, 0), (8, 5), (17, 30)), T(8), T(17, 30), PAUSAS)
     assert [p.punch_time.strftime("%H:%M") for p in c.ignoradas] == ["08:05"] and c.salida is not None

@@ -6,7 +6,8 @@ interface AuthContextType {
   token: string | null;
   isAuthenticated: boolean;
   isLoading: boolean;
-  login: (username: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  login: (username: string, password: string, codigo?: string) => Promise<{ success: boolean; error?: string; mfa?: boolean }>;
+  setSession: (token: string, user: AuthUser) => void;
   logout: () => void;
   can: (section: string, action: string) => boolean;
   canViewSensitive: () => boolean;
@@ -130,13 +131,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user]);
 
-  const login = async (username: string, password: string): Promise<{ success: boolean; error?: string }> => {
+  const setSession = useCallback((newToken: string, newUser: AuthUser) => {
+    setToken(newToken);
+    setUser(newUser);
+    localStorage.setItem(TOKEN_KEY, newToken);
+    localStorage.setItem(USER_KEY, JSON.stringify(newUser));
+  }, []);
+
+  const login = async (username: string, password: string, codigo?: string): Promise<{ success: boolean; error?: string; mfa?: boolean }> => {
     setIsLoading(true);
     try {
       const res = await fetch('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
+        body: JSON.stringify({ username, password, codigo: codigo || undefined }),
       });
 
       if (res.ok) {
@@ -150,6 +158,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         const errData = await res.json().catch(() => ({ detail: 'Credenciales inválidas' }));
         setIsLoading(false);
+        if (errData.detail === 'mfa_requerido') return { success: false, mfa: true };
         return { success: false, error: errData.detail || 'Error al iniciar sesión' };
       }
     } catch (err: any) {
@@ -190,6 +199,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isAuthenticated: !!token && !!user,
         isLoading,
         login,
+        setSession,
         logout,
         can,
         canViewSensitive,

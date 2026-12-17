@@ -1,0 +1,127 @@
+# Producción. Uso:  docker compose -f docker-compose.prod.yml up -d --build
+# Diferencias con docker-compose.yml (desarrollo):
+#   - El código va dentro de la imagen (sin montar ./backend), sin recarga automática.
+#   - Base y Redis sin puertos publicados; Redis con contraseña.
+#   - Gateway con dos entradas:
+#       8080  → SOLO relojes (/iclock/), en la red de la planta.
+#       8081  → pantalla web y API, solo para Caddy (127.0.0.1 si Caddy está en este mismo servidor).
+#   - Red interna fija = ADMS_RED_INTERNA (.env); el sistema sabe que esas IP no son relojes.
+name: adms-produccion
+
+x-app: &app
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    TZ: America/Mexico_City
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  logging:
+    driver: json-file
+    options: { max-size: "20m", max-file: "5" }
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: adms_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-adms_db}
+      POSTGRES_USER: ${POSTGRES_USER:-adms_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env}
+      TZ: America/Mexico_City
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-adms_user} -d ${POSTGRES_DB:-adms_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: adms_redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Define REDIS_PASSWORD en .env}"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+  backend:
+    <<: *app
+    build: { context: ./backend, dockerfile: Dockerfile }
+    container_name: adms_backend
+    volumes:
+      - ${RESPALDOS_CARPETA:-./backups}:/backups:ro
+
+  celery_worker:
+    <<: *app
+    build: { context: ./backend, dockerfile: Dockerfile.celery }
+    container_name: adms_celery_worker
+    command: celery -A app.workers.celery_app worker -l INFO -c 4
+    volumes:
+      - ${RESPALDOS_CARPETA:-./backups}:/backups:ro
+
+  celery_beat:
+    <<: *app
+    build: { context: ./backend, dockerfile: Dockerfile.celery }
+    container_name: adms_celery_beat
+    command: celery -A app.workers.celery_app beat -l INFO -s /beat/celerybeat-schedule
+    volumes:
+      - beat:/beat
+
+  # Respaldo diario de la base en ./backups; conserva los últimos RESPALDO_DIAS días (15).
+  backup:
+    image: postgres:16-alpine
+    container_name: adms_backup
+    restart: unless-stopped
+    user: "${RESPALDO_UID:-1000}:${RESPALDO_GID:-1000}"
+    entrypoint: ["/bin/sh", "/respaldo.sh"]
+    env_file: .env
+    environment:
+      TZ: America/Mexico_City
+      RESPALDO_HORA: ${RESPALDO_HORA:-02:30}
+      RESPALDO_DIAS: ${RESPALDO_DIAS:-15}
+    volumes:
+      - ${RESPALDOS_CARPETA:-./backups}:/backups
+      - ./scripts/respaldo.sh:/respaldo.sh:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: { context: ./frontend, dockerfile: Dockerfile }
+    container_name: adms_frontend
+    restart: unless-stopped
+
+  gateway:
+    build: { context: ./nginx, dockerfile: Dockerfile }
+    container_name: adms_gateway
+    restart: unless-stopped
+    volumes:
+      - ./nginx/produccion/adms.conf:/etc/nginx/conf.d/adms.conf:ro
+    ports:
+      - "${ADMS_RELOJES_BIND:-0.0.0.0}:8080:8080"
+      - "${ADMS_WEB_BIND:-127.0.0.1}:8081:8081"
+    depends_on:
+      - backend
+      - frontend
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${ADMS_RED_INTERNA:-172.28.0.0/16}
+
+volumes:
+  pgdata:
+  redisdata:
+  beat:

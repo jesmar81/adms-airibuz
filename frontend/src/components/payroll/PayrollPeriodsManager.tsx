@@ -30,6 +30,9 @@ import {
 } from '@/components/ui/table';
 import {
   getPayrollPeriods,
+  getPayrollPeriodYears,
+  getPayrollPeriodForDate,
+  type PeriodYear,
   createWeeklyPeriod,
   getPayrollPeriodDetail,
   closePayrollPeriod,
@@ -68,7 +71,11 @@ export const PayrollPeriodsManager: React.FC = () => {
   const [notification, setNotification] = useState<{ text: string; type: 'success' | 'error' } | null>(null);
 
   // Filtros de navegación compacta
-  const [filterYear, setFilterYear] = useState<string>('all');
+  // Solo se carga un año a la vez (por omisión el actual): la lista no crece con el tiempo.
+  const [filterYear, setFilterYear] = useState<string>(() => localDate().slice(0, 4));
+  const [years, setYears] = useState<PeriodYear[]>([]);
+  const [goToDate, setGoToDate] = useState('');
+  const pendingSelectRef = React.useRef<string | null>(null);
 
   // Modal catálogo general de periodos
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
@@ -86,9 +93,14 @@ export const PayrollPeriodsManager: React.FC = () => {
   const loadPeriods = async () => {
     setLoadingList(true);
     try {
-      const data = await getPayrollPeriods();
+      const [data, yrs] = await Promise.all([getPayrollPeriods(Number(filterYear)), getPayrollPeriodYears()]);
       setPeriods(data);
-      if (data.length > 0 && !selectedPeriodId) {
+      setYears(yrs);
+      const pending = pendingSelectRef.current;
+      pendingSelectRef.current = null;
+      if (pending && data.some(p => p.id === pending)) {
+        setSelectedPeriodId(pending);
+      } else if (data.length > 0 && !data.some(p => p.id === selectedPeriodId)) {
         setSelectedPeriodId(data[0].id);
       }
     } catch (err: any) {
@@ -112,7 +124,29 @@ export const PayrollPeriodsManager: React.FC = () => {
 
   useEffect(() => {
     loadPeriods();
-  }, []);
+  }, [filterYear]);
+
+  // Ir directo a la semana de cualquier fecha (de cualquier año) sin cargar todos los periodos.
+  const handleGoToDate = async (fecha: string) => {
+    setGoToDate(fecha);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return;
+    try {
+      const p = await getPayrollPeriodForDate(fecha);
+      if (!p) {
+        setNotification({ text: `No hay periodo creado que incluya el ${fecha}.`, type: 'error' });
+        return;
+      }
+      const yr = p.fecha_inicio.slice(0, 4);
+      if (yr === filterYear) {
+        setSelectedPeriodId(p.id);
+      } else {
+        pendingSelectRef.current = p.id;
+        setFilterYear(yr);
+      }
+    } catch (err: any) {
+      setNotification({ text: err.message || 'Error al buscar la semana', type: 'error' });
+    }
+  };
 
   useEffect(() => {
     if (selectedPeriodId) {
@@ -122,23 +156,15 @@ export const PayrollPeriodsManager: React.FC = () => {
 
   // Años disponibles computados a partir de los periodos
   const availableYears = useMemo(() => {
-    const years = new Set<string>();
-    periods.forEach(p => {
-      if (p.fecha_inicio) {
-        years.add(p.fecha_inicio.slice(0, 4));
-      }
-    });
-    if (years.size === 0) years.add(String(new Date().getFullYear()));
-    return Array.from(years).sort().reverse();
-  }, [periods]);
+    const list = years.map(y => String(y.anio));
+    if (!list.includes(filterYear)) list.push(filterYear);
+    return list.sort().reverse();
+  }, [years, filterYear]);
 
   // Periodos filtrados para la barra de navegación compacta
   const visiblePeriods = useMemo(() => {
-    return periods.filter(p => {
-      if (filterYear !== 'all' && !p.fecha_inicio.startsWith(filterYear)) return false;
-      return true;
-    });
-  }, [periods, filterYear]);
+    return periods;
+  }, [periods]);
 
   // Asegurar que si el periodo seleccionado no está en los visibles, se seleccione el primero
   useEffect(() => {
@@ -217,8 +243,13 @@ export const PayrollPeriodsManager: React.FC = () => {
       const created = await createWeeklyPeriod(newFecha);
       setNotification({ text: `Periodo "${created.nombre}" creado exitosamente`, type: 'success' });
       setIsCreateOpen(false);
-      await loadPeriods();
-      setSelectedPeriodId(created.id);
+      const yr = created.fecha_inicio.slice(0, 4);
+      pendingSelectRef.current = created.id;
+      if (yr !== filterYear) {
+        setFilterYear(yr);   // el efecto recarga ese año y abre el periodo creado
+      } else {
+        await loadPeriods();
+      }
     } catch (err: any) {
       setNotification({ text: err.message || 'Error al crear periodo', type: 'error' });
     } finally {
@@ -423,12 +454,23 @@ export const PayrollPeriodsManager: React.FC = () => {
                 onChange={e => setFilterYear(e.target.value)}
                 className="bg-transparent text-xs font-bold text-foreground focus:outline-none cursor-pointer"
               >
-                <option value="all" className="bg-card text-foreground">Todos</option>
-                {availableYears.map(yr => (
-                  <option key={yr} value={yr} className="bg-card text-foreground">{yr}</option>
-                ))}
+                {availableYears.map(yr => {
+                  const info = years.find(y => String(y.anio) === yr);
+                  return (
+                    <option key={yr} value={yr} className="bg-card text-foreground">
+                      {yr}{info ? ` (${info.total}${info.sin_cerrar ? `, ${info.sin_cerrar} sin cerrar` : ''})` : ''}
+                    </option>
+                  );
+                })}
               </select>
             </div>
+
+            {/* Ir a la semana de una fecha, de cualquier año */}
+            <label className="flex items-center gap-1.5 bg-background/80 border border-border/80 rounded-lg px-2.5 py-1 text-xs" title="Elige cualquier día y se abre la semana que lo contiene">
+              <span className="text-[11px] text-muted-foreground font-medium">Ir a la semana del:</span>
+              <input type="date" value={goToDate} onChange={e => handleGoToDate(e.target.value)}
+                className="bg-transparent text-xs font-semibold text-foreground focus:outline-none" />
+            </label>
 
             {/* Stepper Rápido: Anterior / Siguiente (Ideal para 52 semanas) */}
             <div className="flex items-center rounded-lg border border-border/80 bg-background/80 p-0.5">

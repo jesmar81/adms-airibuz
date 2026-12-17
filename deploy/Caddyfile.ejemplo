@@ -1,0 +1,25 @@
+# Bloque para el Caddyfile del servidor. Caddy obtiene y renueva solo el certificado HTTPS.
+# Requisitos: el registro DNS de adm.airibuz.net apunta a este servidor y los puertos 80/443 llegan a Caddy.
+#
+# Caddy en el MISMO servidor que ADMS → reverse_proxy 127.0.0.1:8081 (ADMS_WEB_BIND=127.0.0.1, el valor por defecto).
+# Caddy en OTRO servidor → reverse_proxy <IP-del-servidor-ADMS>:8081, pon ADMS_WEB_BIND=<IP-del-servidor-ADMS>
+#   en .env y abre el 8081 en el firewall SOLO para la IP de Caddy.
+
+adm.airibuz.net {
+	encode zstd gzip
+
+	# Los relojes nunca pasan por aquí: llegan directo al puerto 8080 del servidor dentro de la red de la planta.
+	@relojes path /iclock/*
+	respond @relojes 404
+
+	reverse_proxy 127.0.0.1:8081
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "same-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+}
