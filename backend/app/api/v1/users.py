@@ -2,6 +2,7 @@ import base64
 import logging
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, File, UploadFile
 from sqlalchemy import func, select
@@ -580,108 +581,121 @@ async def delete_user(
     return {"message": f"Usuario PIN {pin} desactivado y orden de eliminación de datos y foto encolada."}
 
 
-def parse_flexible_date(val: Optional[str]) -> Optional[date]:
-    if not val or not str(val).strip():
-        return None
-    s = str(val).strip()
-    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d"):
-        try:
-            return datetime.strptime(s, fmt).date()
-        except ValueError:
-            pass
-    return None
+# ============================================================================ importación desde Excel
+
+from app.services import worker_import as wi  # noqa: E402
+from app.services.shift_assignment import assign_shift  # noqa: E402
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+MAX_IMPORT_BYTES = 5 * 1024 * 1024
+
+
+async def _import_context(db: AsyncSession, hoy: date):
+    """Turnos activos (por nombre) y trabajadores existentes (por PIN) con su turno vigente hoy."""
+    shifts = (await db.execute(select(Shift).where(Shift.is_active.is_(True)).order_by(Shift.nombre))).scalars().all()
+    turnos = {s.nombre.strip().lower(): s for s in shifts}
+    users = (await db.execute(select(BiometricUser))).scalars().all()
+    vigentes = dict((await db.execute(
+        select(UserShift.biometric_user_id, Shift.nombre)
+        .join(Shift, Shift.id == UserShift.shift_id)
+        .where(UserShift.start_date <= hoy, (UserShift.end_date.is_(None) | (UserShift.end_date >= hoy)))
+        .order_by(UserShift.start_date.asc())
+    )).all())
+    existentes = {
+        u.pin.strip(): {
+            "user": u, "id": u.id, "activo": u.is_active, "curp": (u.curp or "").upper() or None,
+            "numero_trabajador": u.numero_trabajador, "puesto": u.puesto, "nombre": u.name,
+            "turno": vigentes.get(u.id), "tiene_turno": u.id in vigentes,
+        }
+        for u in users
+    }
+    return shifts, turnos, existentes
+
+
+def _preview_payload(revisiones: list) -> dict:
+    return {
+        "total": len(revisiones),
+        "crear": sum(r.accion == "crear" for r in revisiones),
+        "actualizar": sum(r.accion == "actualizar" for r in revisiones),
+        "omitir": sum(r.accion == "omitir" for r in revisiones),
+        "con_errores": sum(bool(r.errores) for r in revisiones),
+        "con_avisos": sum(bool(r.avisos) for r in revisiones),
+        "filas": [r.as_dict() for r in revisiones],
+    }
 
 
 @router.get("/import/template", status_code=status.HTTP_200_OK)
 async def get_user_import_template(
-    current_user: Optional[UserProfile] = Depends(get_optional_current_user),
+    incluir_actuales: bool = Query(True, description="Prellenar con los trabajadores activos para completar sus datos"),
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("employees", "read")),
 ):
-    """
-    Descarga una plantilla CSV para importación masiva de trabajadores con codificación UTF-8 BOM para Excel.
-    """
-    import csv
-    import io
+    """Plantilla de Excel (.xlsx) con listas de turnos y estados, ayudas por columna e instrucciones."""
+    hoy = hoy_mx()
+    shifts, _, existentes = await _import_context(db, hoy)
+    filas = []
+    if incluir_actuales:
+        for pin, e in sorted(existentes.items(), key=lambda kv: (len(kv[0]), kv[0])):
+            u = e["user"]
+            if not u.is_active:
+                continue
+            filas.append({
+                "pin": u.pin, "numero_trabajador": u.numero_trabajador, "nombres": u.nombres,
+                "apellido_paterno": u.apellido_paterno, "apellido_materno": u.apellido_materno,
+                "nombre_completo": None if u.nombres else u.name,
+                "fecha_alta": u.fecha_alta, "turno": e["turno"], "puesto": u.puesto, "curp": u.curp,
+                "rfc": u.rfc, "nss_imss": u.nss_imss, "fecha_nacimiento": u.fecha_nacimiento,
+                "salario_diario": u.salario_diario, "salario_diario_cotizacion": u.salario_diario_cotizacion,
+                "card": u.card, "direccion_calle": u.direccion_calle, "colonia": u.colonia,
+                "codigo_postal": u.codigo_postal, "municipio_alcaldia": u.municipio_alcaldia, "estado": u.estado,
+            })
+            # Trabajadores capturados solo con nombre completo: va en «Nombre(s)» para no perderlo.
+            if not u.nombres and u.name:
+                filas[-1]["nombres"] = u.name
+    content = wi.build_template([s.nombre for s in shifts], filas)
+    nombre = f"plantilla_trabajadores_{hoy.isoformat()}.xlsx"
+    return Response(content=content, media_type=XLSX_MIME,
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
-    headers = [
-        "pin",
-        "numero_trabajador",
-        "nombres",
-        "apellido_paterno",
-        "apellido_materno",
-        "fecha_alta",
-        "turno",
-        "salario_diario",
-        "salario_diario_cotizacion",
-        "rfc",
-        "puesto",
-        "curp",
-        "nss_imss",
-        "fecha_nacimiento",
-        "card",
-        "direccion_calle",
-        "colonia",
-        "codigo_postal",
-        "municipio_alcaldia",
-        "estado",
-    ]
-    sample_rows = [
-        [
-            "101",
-            "EMP-101",
-            "JUAN CARLOS",
-            "PEREZ",
-            "LOPEZ",
-            "2022-03-15",
-            "Turno General",
-            "450.00",
-            "472.50",
-            "PELJ850315HA1",
-            "Operador",
-            "PELJ850315HDFRPA01",
-            "12345678901",
-            "1985-03-15",
-            "",
-            "Av. Hidalgo 123",
-            "Centro",
-            "06000",
-            "Cuauhtémoc",
-            "Ciudad de México",
-        ],
-        [
-            "102",
-            "EMP-102",
-            "MARIA ELENA",
-            "GARCIA",
-            "HERNANDEZ",
-            "2023-08-01",
-            "Turno General",
-            "520.00",
-            "546.00",
-            "GAHM900801HB2",
-            "Supervisora de línea",
-            "GAHM900801MDFRRN02",
-            "98765432109",
-            "1990-08-01",
-            "",
-            "Calle Juárez 45",
-            "Reforma",
-            "64000",
-            "Monterrey",
-            "Nuevo León",
-        ],
-    ]
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(headers)
-    for row in sample_rows:
-        writer.writerow(row)
 
-    csv_data = output.getvalue()
-    return Response(
-        content=csv_data.encode("utf-8-sig"),
-        media_type="text/csv",
-        headers={"Content-Disposition": 'attachment; filename="plantilla_trabajadores.csv"'},
-    )
+@router.post("/import/parse", status_code=status.HTTP_200_OK)
+async def parse_user_import_file(
+    file: UploadFile = File(...),
+    mode: str = Query("upsert", pattern="^(upsert|create_only)$"),
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("employees", "create")),
+):
+    """Lee el Excel y devuelve las filas con su revisión (no guarda nada)."""
+    content = await file.read(MAX_IMPORT_BYTES + 1)
+    if len(content) > MAX_IMPORT_BYTES:
+        raise HTTPException(status_code=413, detail="El archivo pasa de 5 MB.")
+    try:
+        rows = wi.parse_xlsx(content)
+    except wi.ArchivoInvalido as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not rows:
+        raise HTTPException(status_code=400, detail="La hoja «Trabajadores» no tiene renglones con datos.")
+    hoy = hoy_mx()
+    _, turnos, existentes = await _import_context(db, hoy)
+    revisiones = wi.validate_rows(rows, existentes, turnos, hoy, mode)
+    return {"rows": rows, "preview": _preview_payload(revisiones)}
+
+
+@router.post("/import/preview", status_code=status.HTTP_200_OK)
+async def preview_user_import(
+    payload: UserImportRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("employees", "create")),
+):
+    """Revisa filas ya leídas (CSV o pegadas desde Excel) sin guardar nada."""
+    hoy = hoy_mx()
+    _, turnos, existentes = await _import_context(db, hoy)
+    rows = [r.model_dump(exclude_none=True, mode="json") for r in payload.users]
+    return _preview_payload(wi.validate_rows(rows, existentes, turnos, hoy, payload.mode))
+
+
+def _txt(v) -> Optional[str]:
+    return str(v).strip() if v is not None and str(v).strip() else None
 
 
 @router.post("/import", response_model=UserImportResponse, status_code=status.HTTP_200_OK)
@@ -691,236 +705,103 @@ async def import_users(
     current_user: UserProfile = Depends(require_permission("employees", "create")),
 ):
     """
-    Importa masivamente trabajadores desde un archivo o lista de registros,
-    realizando altas, actualizaciones (upsert), asignación de turnos y sincronización con el reloj.
+    Alta y actualización masiva. Se revisa todo antes de guardar: si un solo renglón
+    tiene errores no se guarda ninguno (se devuelven los errores por renglón).
+    Las celdas vacías no borran datos existentes.
     """
     if not payload.users:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No se proporcionaron trabajadores para importar.")
+    hoy = hoy_mx()
+    _, turnos, existentes = await _import_context(db, hoy)
+    rows = [r.model_dump(exclude_none=True, mode="json") for r in payload.users]
+    revisiones = wi.validate_rows(rows, existentes, turnos, hoy, payload.mode)
 
-    # Determinar terminal biométrica destino
+    if any(r.errores for r in revisiones):
+        detalles = [
+            UserImportResultItem(pin=r.pin, name=r.nombre, action="error" if r.errores else "sin cambios",
+                                 success=not r.errores, fila=r.fila, errores=r.errores, avisos=r.avisos,
+                                 message="; ".join(r.errores) if r.errores else "Válido, pero no se guardó porque hay renglones con errores.")
+            for r in revisiones
+        ]
+        return UserImportResponse(total_procesados=len(rows), creados=0, actualizados=0,
+                                  errores=sum(bool(r.errores) for r in revisiones), detalles=detalles)
+
     target_device_id = payload.default_device_id
     if not target_device_id:
-        res_dev = await db.execute(select(Device).order_by(Device.created_at.asc()))
-        first_dev = res_dev.scalars().first()
-        if not first_dev:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No hay ninguna terminal biométrica registrada.")
-        target_device_id = first_dev.id
+        target_device_id = (await db.execute(
+            select(Device.id).where(Device.authorization_status == "authorized")
+            .order_by(Device.last_seen.desc().nullslast()).limit(1)
+        )).scalar_one_or_none()
+    if not target_device_id and any(r.accion == "crear" for r in revisiones):
+        raise HTTPException(status_code=400, detail="No hay ningún reloj autorizado para dar de alta a los trabajadores nuevos.")
 
-    # Cargar catálogo de turnos para auto-asignación
-    res_shifts = await db.execute(select(Shift).where(Shift.is_active == True))
-    shifts = res_shifts.scalars().all()
-    shifts_by_name = {s.nombre.strip().lower(): s for s in shifts}
-
-    # Cargar usuarios existentes
-    res_existing = await db.execute(select(BiometricUser))
-    existing_users = {u.pin.strip(): u for u in res_existing.scalars().all()}
-
-    creados = 0
-    actualizados = 0
-    errores = 0
+    creados = actualizados = 0
     detalles: List[UserImportResultItem] = []
+    campos_texto = ("numero_trabajador", "nombres", "apellido_paterno", "apellido_materno", "rfc", "puesto",
+                    "curp", "nss_imss", "card", "direccion_calle", "colonia", "codigo_postal",
+                    "municipio_alcaldia", "estado")
 
-    for row in payload.users:
-        pin = str(row.pin).strip()
-        if not pin:
-            errores += 1
-            detalles.append(
-                UserImportResultItem(
-                    pin="DESCONOCIDO",
-                    name=None,
-                    action="error",
-                    success=False,
-                    message="El campo PIN es obligatorio.",
-                )
-            )
+    for row, rev in zip(rows, revisiones):
+        pin = row["pin"]
+        full_name = wi.full_name_of(row)
+        f_alta = wi.parse_date(row.get("fecha_alta"))
+        f_nac = wi.parse_date(row.get("fecha_nacimiento"))
+        turno = turnos.get((row.get("turno") or "").strip().lower())
+        e = existentes.get(pin)
+
+        if rev.accion == "omitir":
+            detalles.append(UserImportResultItem(pin=pin, name=rev.nombre, action="omitido", success=True,
+                                                 fila=rev.fila, avisos=rev.avisos, message="Ya existe; omitido."))
             continue
 
-        # Formar nombre completo
-        if row.nombres or row.apellido_paterno or row.apellido_materno:
-            parts = [row.nombres, row.apellido_paterno, row.apellido_materno]
-            full_name = " ".join(p.strip() for p in parts if p and p.strip()).upper()
-        elif row.nombre_completo and row.nombre_completo.strip():
-            full_name = row.nombre_completo.strip().upper()
-        else:
-            full_name = f"COLABORADOR {pin}"
-
-        f_alta = parse_flexible_date(row.fecha_alta) or hoy_mx()
-        f_nac = parse_flexible_date(row.fecha_nacimiento)
-
-        # Buscar turno asociado si se especificó
-        target_shift = None
-        if row.turno and str(row.turno).strip():
-            turno_key = str(row.turno).strip().lower()
-            target_shift = shifts_by_name.get(turno_key)
-
-        existing_user = existing_users.get(pin)
-
-        if existing_user:
-            if payload.mode == "create_only":
-                detalles.append(
-                    UserImportResultItem(
-                        pin=pin,
-                        name=existing_user.name,
-                        action="omitido",
-                        success=True,
-                        message=f"El PIN {pin} ya existe; omitido en modo de solo creación.",
-                    )
-                )
-                continue
-
-            # Actualizar colaborador
-            existing_user.name = full_name
-            existing_user.nombre_reloj = full_name
-            if row.numero_trabajador:
-                existing_user.numero_trabajador = row.numero_trabajador.strip()
-            if row.nombres:
-                existing_user.nombres = row.nombres.strip()
-            if row.apellido_paterno:
-                existing_user.apellido_paterno = row.apellido_paterno.strip()
-            if row.apellido_materno:
-                existing_user.apellido_materno = row.apellido_materno.strip()
-            if row.fecha_alta:
-                existing_user.fecha_alta = f_alta
-            if row.salario_diario is not None:
-                existing_user.salario_diario = row.salario_diario
-            if row.salario_diario_cotizacion is not None:
-                existing_user.salario_diario_cotizacion = row.salario_diario_cotizacion
-            if row.rfc:
-                existing_user.rfc = row.rfc.strip().upper()
-            if row.puesto:
-                existing_user.puesto = row.puesto.strip()
-            if row.curp:
-                existing_user.curp = row.curp.strip().upper()
-            if row.nss_imss:
-                existing_user.nss_imss = row.nss_imss.strip()
+        if e:
+            u = e["user"]
+            if full_name:
+                u.name = full_name
+                u.nombre_reloj = full_name
+            for k in campos_texto:
+                v = _txt(row.get(k))
+                if v is not None:
+                    setattr(u, k, v.upper() if k in ("rfc", "curp") else v)
+            if f_alta:
+                u.fecha_alta = f_alta
             if f_nac:
-                existing_user.fecha_nacimiento = f_nac
-            if row.card:
-                existing_user.card = row.card.strip()
-            if row.direccion_calle:
-                existing_user.direccion_calle = row.direccion_calle.strip()
-            if row.colonia:
-                existing_user.colonia = row.colonia.strip()
-            if row.codigo_postal:
-                existing_user.codigo_postal = row.codigo_postal.strip()
-            if row.municipio_alcaldia:
-                existing_user.municipio_alcaldia = row.municipio_alcaldia.strip()
-            if row.estado:
-                existing_user.estado = row.estado.strip()
-            existing_user.is_active = True
-
-            # Si se especificó turno, vincular UserShift
-            if target_shift:
-                # Verificar asignación activa
-                stmt_us = select(UserShift).where(
-                    UserShift.biometric_user_id == existing_user.id,
-                    UserShift.shift_id == target_shift.id,
-                    UserShift.end_date.is_(None),
-                )
-                res_us = await db.execute(stmt_us)
-                if not res_us.scalar_one_or_none():
-                    new_us = UserShift(
-                        id=uuid.uuid4(),
-                        biometric_user_id=existing_user.id,
-                        shift_id=target_shift.id,
-                        start_date=f_alta,
-                        end_date=None,
-                    )
-                    db.add(new_us)
-
-            # Encolar actualización biométrica al reloj
-            cmd = DeviceCommand(
-                id=uuid.uuid4(),
-                device_id=existing_user.device_id,
-                cmd_text=userinfo_command(existing_user),
-                state=CommandState.PENDING,
-            )
-            db.add(cmd)
-
+                u.fecha_nacimiento = f_nac
+            for k in ("salario_diario", "salario_diario_cotizacion"):
+                if row.get(k) not in (None, ""):
+                    setattr(u, k, Decimal(str(row[k])))
+            # El cambio de turno de alguien que ya trabaja aplica desde hoy, nunca hacia atrás.
+            if turno:
+                await assign_shift(db, u.id, turno.id, hoy if e["tiene_turno"] else max(u.fecha_alta or hoy, hoy))
+            db.add(DeviceCommand(id=uuid.uuid4(), device_id=u.device_id, cmd_text=userinfo_command(u),
+                                 state=CommandState.PENDING))
             actualizados += 1
-            detalles.append(
-                UserImportResultItem(
-                    pin=pin,
-                    name=full_name,
-                    action="actualizado",
-                    success=True,
-                    message="Colaborador actualizado y sincronización al reloj encolada.",
-                )
-            )
-
+            detalles.append(UserImportResultItem(pin=pin, name=u.name, action="actualizado", success=True,
+                                                 fila=rev.fila, avisos=rev.avisos,
+                                                 message="Datos actualizados; envío al reloj en cola."))
         else:
-            # Crear nuevo colaborador
-            new_id = uuid.uuid4()
-            row_device_id = row.device_id or target_device_id
-            new_user = BiometricUser(
-                id=new_id,
-                device_id=row_device_id,
-                pin=pin,
-                name=full_name,
-                nombre_reloj=full_name,
-                priv=0,
-                group_no=1,
-                tz_mask="0001000000000000",
-                is_active=True,
-                numero_trabajador=row.numero_trabajador or pin,
-                nombres=row.nombres.strip() if row.nombres else None,
-                apellido_paterno=row.apellido_paterno.strip() if row.apellido_paterno else None,
-                apellido_materno=row.apellido_materno.strip() if row.apellido_materno else None,
-                curp=row.curp.strip().upper() if row.curp else None,
-                rfc=row.rfc.strip().upper() if row.rfc else None,
-                puesto=row.puesto.strip() if row.puesto else None,
-                nss_imss=row.nss_imss.strip() if row.nss_imss else None,
-                fecha_nacimiento=f_nac,
-                fecha_alta=f_alta,
-                card=row.card.strip() if row.card else None,
-                direccion_calle=row.direccion_calle.strip() if row.direccion_calle else None,
-                colonia=row.colonia.strip() if row.colonia else None,
-                codigo_postal=row.codigo_postal.strip() if row.codigo_postal else None,
-                municipio_alcaldia=row.municipio_alcaldia.strip() if row.municipio_alcaldia else None,
-                estado=row.estado.strip() if row.estado else None,
-                salario_diario=row.salario_diario,
-                salario_diario_cotizacion=row.salario_diario_cotizacion,
+            alta = f_alta or hoy
+            u = BiometricUser(
+                id=uuid.uuid4(), device_id=target_device_id, pin=pin, name=full_name, nombre_reloj=full_name,
+                priv=0, group_no=1, tz_mask="0001000000000000", is_active=True,
+                numero_trabajador=_txt(row.get("numero_trabajador")) or pin,
+                fecha_alta=alta, fecha_nacimiento=f_nac,
+                salario_diario=Decimal(str(row["salario_diario"])) if row.get("salario_diario") else None,
+                salario_diario_cotizacion=Decimal(str(row["salario_diario_cotizacion"])) if row.get("salario_diario_cotizacion") else None,
+                **{k: (_txt(row.get(k)).upper() if k in ("rfc", "curp") else _txt(row.get(k)))
+                   for k in campos_texto if k != "numero_trabajador" and _txt(row.get(k))},
             )
-            db.add(new_user)
-            existing_users[pin] = new_user
-
-            # Asignar turno si se encontró
-            if target_shift:
-                new_us = UserShift(
-                    id=uuid.uuid4(),
-                    biometric_user_id=new_id,
-                    shift_id=target_shift.id,
-                    start_date=f_alta,
-                    end_date=None,
-                )
-                db.add(new_us)
-
-            # Encolar alta en el reloj
-            cmd = DeviceCommand(
-                id=uuid.uuid4(),
-                device_id=row_device_id,
-                cmd_text=userinfo_command(new_user),
-                state=CommandState.PENDING,
-            )
-            db.add(cmd)
-
+            db.add(u)
+            await db.flush()
+            if turno:
+                await assign_shift(db, u.id, turno.id, alta)
+            db.add(DeviceCommand(id=uuid.uuid4(), device_id=target_device_id, cmd_text=userinfo_command(u),
+                                 state=CommandState.PENDING))
             creados += 1
-            detalles.append(
-                UserImportResultItem(
-                    pin=pin,
-                    name=full_name,
-                    action="creado",
-                    success=True,
-                    message="Colaborador creado exitosamente y sincronización al reloj encolada.",
-                )
-            )
+            detalles.append(UserImportResultItem(pin=pin, name=full_name, action="creado", success=True,
+                                                 fila=rev.fila, avisos=rev.avisos,
+                                                 message="Dado de alta; envío al reloj en cola."))
 
     await db.commit()
-
-    return UserImportResponse(
-        total_procesados=len(payload.users),
-        creados=creados,
-        actualizados=actualizados,
-        errores=errores,
-        detalles=detalles,
-    )
+    return UserImportResponse(total_procesados=len(rows), creados=creados, actualizados=actualizados,
+                              errores=0, detalles=detalles)

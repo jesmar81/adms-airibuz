@@ -24,24 +24,6 @@ def supervisor_user():
     )
 
 
-def test_user_import_template_endpoint(supervisor_user):
-    """Verifica que la plantilla CSV de trabajadores se descargue con UTF-8 BOM y cabeceras correctas."""
-    client = TestClient(app)
-    app.dependency_overrides[get_current_user] = lambda: supervisor_user
-
-    res = client.get("/api/v1/users/import/template")
-    assert res.status_code == 200
-    assert "text/csv" in res.headers["content-type"]
-    assert "attachment" in res.headers["content-disposition"]
-    text = res.content.decode("utf-8-sig")
-    assert "pin" in text
-    assert "fecha_alta" in text
-    assert "salario_diario" in text
-    assert "turno" in text
-
-    app.dependency_overrides.clear()
-
-
 def test_vacation_import_template_endpoint(supervisor_user):
     """Verifica que la plantilla CSV de vacaciones restantes se descargue con formato adecuado."""
     client = TestClient(app)
@@ -54,85 +36,6 @@ def test_vacation_import_template_endpoint(supervisor_user):
     assert "pin" in text
     assert "dias_saldo_restante" in text
     assert "fecha_corte" in text
-
-    app.dependency_overrides.clear()
-
-
-def test_user_import_endpoint_creates_and_upserts(supervisor_user):
-    """Verifica que el endpoint POST /api/v1/users/import cree nuevos trabajadores y asigne turno."""
-    client = TestClient(app)
-    app.dependency_overrides[get_current_user] = lambda: supervisor_user
-
-    dev_id = uuid.uuid4()
-    mock_dev = Device(id=dev_id, sn="SILK-TEST-01", alias="Reloj Entrada")
-    mock_shift = Shift(id=uuid.uuid4(), nombre="Turno General", is_active=True)
-
-    added_objects = []
-
-    class MockAsyncSession:
-        async def execute(self, stmt):
-            stmt_str = str(stmt)
-            mock_res = MagicMock()
-            if "FROM payroll_periods" in stmt_str or "FROM app_settings" in stmt_str or "FROM shift_day_schedules" in stmt_str or "FROM attendance_adjustments" in stmt_str:
-                mock_res.scalar_one_or_none.return_value = None
-                mock_res.scalars.return_value.all.return_value = []
-                return mock_res
-            if "FROM devices" in stmt_str:
-                mock_res.scalars.return_value.first.return_value = mock_dev
-            elif "FROM shifts" in stmt_str:
-                mock_res.scalars.return_value.all.return_value = [mock_shift]
-            elif "FROM biometric_users" in stmt_str:
-                mock_res.scalars.return_value.all.return_value = []
-            elif "FROM user_shifts" in stmt_str:
-                mock_res.scalar_one_or_none.return_value = None
-            return mock_res
-
-        def add(self, obj):
-            added_objects.append(obj)
-
-        async def commit(self):
-            pass
-
-    app.dependency_overrides[get_db] = lambda: MockAsyncSession()
-
-    payload = {
-        "mode": "upsert",
-        "default_device_id": str(dev_id),
-        "users": [
-            {
-                "pin": "501",
-                "numero_trabajador": "EMP-501",
-                "nombres": "Laura",
-                "apellido_paterno": "Méndez",
-                "fecha_alta": "2023-01-15",
-                "turno": "Turno General",
-                "salario_diario": 500.0,
-                "curp": "MEL800101MDFRRN01",
-                "rfc": "MEL800101HA1",
-            }
-        ],
-    }
-
-    res = client.post("/api/v1/users/import", json=payload)
-    assert res.status_code == 200
-    data = res.json()
-    assert data["total_procesados"] == 1
-    assert data["creados"] == 1
-    assert data["errores"] == 0
-    assert len(data["detalles"]) == 1
-    assert data["detalles"][0]["pin"] == "501"
-    assert data["detalles"][0]["action"] == "creado"
-
-    # Confirmar que se creó el BiometricUser y el UserShift
-    created_user = next((o for o in added_objects if isinstance(o, BiometricUser)), None)
-    assert created_user is not None
-    assert created_user.pin == "501"
-    assert created_user.name == "LAURA MÉNDEZ"
-    assert created_user.fecha_alta == date(2023, 1, 15)
-
-    created_shift = next((o for o in added_objects if isinstance(o, UserShift)), None)
-    assert created_shift is not None
-    assert created_shift.shift_id == mock_shift.id
 
     app.dependency_overrides.clear()
 

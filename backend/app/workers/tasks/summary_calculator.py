@@ -208,7 +208,7 @@ async def resolve_user_shift(db, user: BiometricUser, target_date: date):
             UserShift.biometric_user_id == user.id,
             UserShift.start_date <= target_date,
             (UserShift.end_date.is_(None) | (UserShift.end_date >= target_date)),
-        ).limit(1)
+        ).order_by(UserShift.start_date.desc(), UserShift.created_at.desc()).limit(1)
     )).scalar_one_or_none()
     if not shift:
         shift = (await db.execute(

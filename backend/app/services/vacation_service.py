@@ -122,6 +122,7 @@ async def get_employee_active_shift(db: AsyncSession, user_id: uuid.UUID, target
             UserShift.start_date <= target_date,
             (UserShift.end_date.is_(None) | (UserShift.end_date >= target_date)),
         )
+        .order_by(UserShift.start_date.desc(), UserShift.created_at.desc())
         .limit(1)
     )
     res_shift = await db.execute(stmt_user_shift)

@@ -91,8 +91,26 @@ export interface DeviceFingerprints {
 export const getFingerprintsByDevice = (pin: string) =>
   apiClient<DeviceFingerprints[]>(`/users/${encodeURIComponent(pin)}/fingerprints`);
 
-export async function downloadUserImportTemplate(): Promise<Blob> {
-  return await apiDownloadBlob('/users/import/template');
+export async function downloadUserImportTemplate(incluirActuales = true): Promise<Blob> {
+  return await apiDownloadBlob(`/users/import/template?incluir_actuales=${incluirActuales}`);
+}
+
+/** Lee el Excel en el servidor y devuelve las filas con su revisión (no guarda nada). */
+export async function parseUserImportFile(
+  file: File,
+  mode: 'upsert' | 'create_only',
+): Promise<{ rows: import('@/types').UserImportRow[]; preview: import('@/types').UserImportPreview }> {
+  const fd = new FormData();
+  fd.append('file', file);
+  return await apiClient(`/users/import/parse?mode=${mode}`, { method: 'POST', body: fd });
+}
+
+/** Revisa filas (CSV o pegadas) sin guardar nada. */
+export async function previewUserImport(data: import('@/types').UserImportRequest): Promise<import('@/types').UserImportPreview> {
+  return await apiClient<import('@/types').UserImportPreview>('/users/import/preview', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
 }
 
 export async function importUsers(data: import('@/types').UserImportRequest): Promise<import('@/types').UserImportResponse> {

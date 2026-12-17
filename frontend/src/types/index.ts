@@ -664,6 +664,7 @@ export interface VacationRequestCreate {
 
 export interface UserImportRow {
   pin: string;
+  fila?: number;
   nombre_completo?: string;
   nombres?: string;
   apellido_paterno?: string;
@@ -671,8 +672,8 @@ export interface UserImportRow {
   numero_trabajador?: string;
   fecha_alta?: string;
   turno?: string;
-  salario_diario?: number;
-  salario_diario_cotizacion?: number;
+  salario_diario?: number | string;
+  salario_diario_cotizacion?: number | string;
   curp?: string;
   rfc?: string;
   puesto?: string;
@@ -696,9 +697,31 @@ export interface UserImportRequest {
 export interface UserImportResultItem {
   pin: string;
   name?: string | null;
-  action: 'creado' | 'actualizado' | 'omitido' | 'error';
+  action: 'creado' | 'actualizado' | 'omitido' | 'error' | 'sin cambios';
   success: boolean;
   message: string;
+  fila?: number | null;
+  errores?: string[];
+  avisos?: string[];
+}
+
+export interface UserImportPreviewRow {
+  fila: number;
+  pin: string;
+  nombre: string | null;
+  accion: 'crear' | 'actualizar' | 'omitir' | 'error';
+  errores: string[];
+  avisos: string[];
+}
+
+export interface UserImportPreview {
+  total: number;
+  crear: number;
+  actualizar: number;
+  omitir: number;
+  con_errores: number;
+  con_avisos: number;
+  filas: UserImportPreviewRow[];
 }
 
 export interface UserImportResponse {

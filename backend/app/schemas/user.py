@@ -106,6 +106,7 @@ class BiometricUserResponse(BiometricUserBase):
 
 class UserImportRow(BaseModel):
     pin: str
+    fila: Optional[int] = None
     nombre_completo: Optional[str] = None
     nombres: Optional[str] = None
     apellido_paterno: Optional[str] = None
@@ -141,6 +142,9 @@ class UserImportResultItem(BaseModel):
     action: str  # "creado", "actualizado", "omitido", "error"
     success: bool
     message: str
+    fila: Optional[int] = None
+    errores: List[str] = []
+    avisos: List[str] = []
 
 
 class UserImportResponse(BaseModel):
