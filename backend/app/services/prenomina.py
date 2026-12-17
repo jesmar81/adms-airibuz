@@ -164,6 +164,27 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
         for r in (await db.execute(select(ShiftDaySchedule).where(ShiftDaySchedule.shift_id.in_(shift_ids)))).scalars().all():
             day_rows.setdefault(r.shift_id, []).append(r)
 
+    # Horarios de comida/descanso autorizados para un día concreto (sustituyen al del turno).
+    from app.models.break_override import BreakScheduleOverride
+    ovs = (await db.execute(select(BreakScheduleOverride).where(
+        BreakScheduleOverride.fecha >= period.fecha_inicio, BreakScheduleOverride.fecha <= period.fecha_fin,
+        BreakScheduleOverride.status == "aprobado"))).scalars().all()
+
+    def pausa_programada(u, shift_id, fecha, tipo, view) -> Optional[dict]:
+        tipos = ("comida",) if tipo == "comida" else ("descanso", "picnic")
+        ov = next((o for o in ovs if o.fecha == fecha and o.tipo in tipos and u is not None and o.biometric_user_id == u.id), None) \
+            or next((o for o in ovs if o.fecha == fecha and o.tipo in tipos and o.biometric_user_id is None
+                     and o.shift_id == shift_id), None)
+        minutos = int((view.minutos_comida if tipo == "comida" else view.minutos_descanso) or 0)
+        ini = view.comida_inicio if tipo == "comida" else view.descanso_inicio
+        fin = view.comida_fin if tipo == "comida" else view.descanso_fin
+        if ov is not None:
+            minutos = int(ov.minutos_autorizados or minutos)
+            ini, fin = ov.hora_inicio_autorizada, ov.hora_fin_autorizada
+        if not minutos:
+            return None
+        return {"inicio": _hhmm(ini), "fin": _hhmm(fin), "minutos": minutos, "autorizado_para_el_dia": ov is not None}
+
     start_utc = datetime.combine(period.fecha_inicio, time.min, tzinfo=MX)
     end_utc = datetime.combine(period.fecha_fin + timedelta(days=1), time.min, tzinfo=MX)
     logs = (await db.execute(
@@ -201,6 +222,8 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
                 "horario_programado": {
                     "entrada": _hhmm(view.hora_entrada), "salida": _hhmm(view.hora_salida),
                     "tolerancia_minutos": view.tolerancia_minutos,
+                    "comida": pausa_programada(u, s.shift_id, s.fecha, "comida", view),
+                    "descanso": pausa_programada(u, s.shift_id, s.fecha, "descanso", view),
                 } if es_laboral else None,
                 "minutos_programados": int(s.minutos_programados or 0),
                 "entrada": _local_iso(s.entrada),

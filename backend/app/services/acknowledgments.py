@@ -16,7 +16,7 @@ from datetime import date
 from typing import Dict, List, Optional
 
 from reportlab.lib import colors
-from reportlab.lib.pagesizes import letter
+from reportlab.lib.pagesizes import landscape, letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
@@ -34,6 +34,8 @@ ESTATUS = {
 }
 TIPOS = {"percepcion": "Percepción", "deduccion": "Deducción", "informativo": "Informativo"}
 UNIDADES = {"dias": ("día", "días"), "eventos": ("evento", "eventos")}
+PAUSA_NOMBRE = {"comida": "Comida", "descanso": "Descanso"}  # nombres con que el sistema define las pausas
+ANCHO_UTIL = 259 * mm  # carta horizontal con márgenes de 10 mm
 ACK_STATUSES = ("pendiente", "firmado_conforme", "firmado_con_observaciones", "se_nego_a_firmar")
 
 
@@ -105,47 +107,123 @@ def _employee_story(payload: dict, payload_hash: str, emp: dict, ack: Optional[P
          Paragraph(f"<b>Puesto:</b> {emp.get('puesto') or x.get('puesto') or '—'}", normal)],
         [Paragraph(f"<b>RFC:</b> {emp.get('rfc') or '—'}", normal),
          Paragraph(f"<b>NSS:</b> {emp.get('nss') or '—'}", normal)],
-    ], colWidths=[104 * mm, 100 * mm])
+    ], colWidths=[135 * mm, 124 * mm])
     datos.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#9aa4b2")),
                                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f7f8fa")),
                                ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)]))
     story.append(datos)
     story.append(Spacer(1, 4))
 
-    head = ["Fecha", "Día", "Horario", "Entrada", "Salida", "Checadas", "Laborado", "Retardo",
-            "No lab.", "Extra D", "Extra T", "Estatus"]
-    rows = [head]
+    # Una columna por cada checada esperada: entrada, salida y regreso de cada pausa (con el nombre que
+    # tiene en el sistema) y salida. Se muestra el horario programado de cada pausa y la hora REAL.
+    nombres_pausa = []
+    for d in emp["dias"]:
+        hp = d.get("horario_programado") or {}
+        for k in ("comida", "descanso"):
+            if (hp.get(k) or any(pp.get("tipo") == k for pp in d.get("pausas") or [])) and k not in nombres_pausa:
+                nombres_pausa.append(k)
+    def _inicio(k):  # orden en que ocurren en el día (10:00 descanso antes que 14:00 comida)
+        for d in emp["dias"]:
+            prog = (d.get("horario_programado") or {}).get(k) or {}
+            if prog.get("inicio"):
+                return prog["inicio"]
+            real = next((pp for pp in d.get("pausas") or [] if pp.get("tipo") == k and pp.get("salida")), None)
+            if real:
+                return real["salida"]
+        return "99:99"
+    nombres_pausa.sort(key=_inicio)
+    etiqueta = {k: PAUSA_NOMBRE.get(k, k.capitalize()) for k in nombres_pausa}
+
+    hdr_style = ParagraphStyle("h", parent=small, fontName="Helvetica-Bold", alignment=1, fontSize=7, leading=8)
+    H = lambda t: Paragraph(t, hdr_style)
+    izq = [H("Fecha"), H("Día"), H("Horario"), H("Entrada")]
+    der = [H("Salida"), H("Otras<br/>checadas"), H("Laborado"), H("Retardo"), H("No lab."), H("Extra<br/>dobles"),
+           H("Extra<br/>triples"), H("Estatus")]
+    head1, head2 = list(izq), [""] * len(izq)
+    for k in nombres_pausa:
+        head1 += [H(etiqueta[k]), "", ""]
+        head2 += [H("Programada"), H("Salida"), H("Regreso")]
+    head1 += der
+    head2 += [""] * len(der)
+    rows = [head1, head2]
+    marcas_usadas = set()
     for d in emp["dias"]:
         hp = d.get("horario_programado")
         horario = f"{hp['entrada']}-{hp['salida']}" if hp else "Descanso"
-        checadas = " ".join(_time(c["hora"]) + ("*" if c["origen"] == "manual" else "") for c in d.get("checadas", []))
+        reales = d.get("checadas", [])
+        manuales = {_time(c["hora"]) for c in reales if c["origen"] == "manual"}
+        todas = [_time(c["hora"]) for c in reales]
+        usadas: List[str] = []
+
+        def marca(hhmm: Optional[str]) -> str:
+            if not hhmm or hhmm == "—":
+                return "—"
+            usadas.append(hhmm)
+            if hhmm in manuales:
+                marcas_usadas.add("*")
+                return hhmm + "*"
+            if hhmm not in todas:
+                marcas_usadas.add("†")
+                return hhmm + "†"
+            return hhmm
+
+        fila = [d["fecha"][5:], DIAS.get(d["dia_semana"], ""), horario, marca(_time(d.get("entrada")))]
+        pausas_dia = {pp.get("tipo"): pp for pp in d.get("pausas") or [] if isinstance(pp, dict)}
+        for k in nombres_pausa:
+            prog = (hp or {}).get(k)
+            if prog and prog.get("inicio"):
+                txt = f"{prog['inicio']}-{prog['fin']}"
+            elif prog:
+                txt = f"{prog['minutos']} min"
+            else:
+                txt = "—"
+            real = pausas_dia.get(k) or {}
+            fila += [txt, marca(real.get("salida")), marca(real.get("regreso"))]
+        salida = marca(_time(d.get("salida")))
+        otras = []
+        for t_ in todas:
+            if t_ in usadas:
+                usadas.remove(t_)
+            else:
+                otras.append(t_ + ("*" if t_ in manuales else ""))
         estatus = ESTATUS.get(d["estatus"], d["estatus"])
         if d.get("tipo_incidencia") and d["estatus"] in ("justificado",):
             estatus = d["tipo_incidencia"].replace("_", " ").capitalize()
-        rows.append([
-            d["fecha"][5:], DIAS.get(d["dia_semana"], ""), horario, _time(d.get("entrada")), _time(d.get("salida")),
-            Paragraph(checadas or "—", small), _hm(d["minutos_laborados"]), _hm(d["minutos_retardo"]),
-            _hm(d["minutos_no_laborados"] if d["estatus"] in ("normal", "retardo", "incidencia") else 0),
-            _hm(d["minutos_extra_dobles"]), _hm(d["minutos_extra_triples"]), Paragraph(estatus, small),
-        ])
+        fila += [salida, Paragraph(" ".join(otras) or "—", small), _hm(d["minutos_laborados"]), _hm(d["minutos_retardo"]),
+                 _hm(d["minutos_no_laborados"] if d["estatus"] in ("normal", "retardo", "incidencia") else 0),
+                 _hm(d["minutos_extra_dobles"]), _hm(d["minutos_extra_triples"]), Paragraph(estatus, small)]
+        rows.append(fila)
     t = emp["totales"]
-    rows.append(["Totales", "", _hm(t["minutos_programados"]), "", "", "", _hm(t["minutos_laborados"]), "",
-                 _hm(t["minutos_no_laborados"]), _hm(t["minutos_extra_dobles"]), _hm(t["minutos_extra_triples"]),
-                 f"Faltas: {t['faltas']}"])
-    widths = [13 * mm, 9 * mm, 21 * mm, 13 * mm, 13 * mm, 33 * mm, 15 * mm, 13 * mm, 13 * mm, 13 * mm, 13 * mm, 22 * mm]
-    tbl = Table(rows, colWidths=widths, repeatRows=1)
-    tbl.setStyle(TableStyle([
+    npz = len(nombres_pausa) * 3
+    rows.append(["Totales", "", _hm(t["minutos_programados"]), ""] + [""] * npz +
+                ["", "", _hm(t["minutos_laborados"]), "", _hm(t["minutos_no_laborados"]), _hm(t["minutos_extra_dobles"]),
+                 _hm(t["minutos_extra_triples"]), f"Faltas: {t['faltas']}"])
+    fijo_izq = [12 * mm, 9 * mm, 20 * mm, 13 * mm]
+    fijo_der = [13 * mm, 18 * mm, 15 * mm, 13 * mm, 12 * mm, 12 * mm, 12 * mm, 20 * mm]
+    libre = ANCHO_UTIL - sum(fijo_izq) - sum(fijo_der)
+    pz = [libre * 0.38 / len(nombres_pausa), libre * 0.31 / len(nombres_pausa), libre * 0.31 / len(nombres_pausa)] * len(nombres_pausa) if nombres_pausa else []
+    widths = fijo_izq + pz + fijo_der
+    c_lab = 4 + npz + 2
+    nizq, nder = len(izq), len(der)
+    spans = [("SPAN", (c, 0), (c, 1)) for c in list(range(nizq)) + list(range(nizq + npz, nizq + npz + nder))]
+    spans += [("SPAN", (nizq + 3 * n, 0), (nizq + 3 * n + 2, 0)) for n in range(len(nombres_pausa))]
+    tbl = Table(rows, colWidths=widths, repeatRows=2)
+    tbl.setStyle(TableStyle(spans + [
         ("FONTSIZE", (0, 0), (-1, -1), 7.5),
-        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e8ecf2")),
+        ("LEFTPADDING", (0, 0), (-1, -1), 2), ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+        ("BACKGROUND", (0, 0), (-1, 1), colors.HexColor("#e8ecf2")),
         ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#f4f6f9")),
-        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
         ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
         ("GRID", (0, 0), (-1, -1), 0.3, colors.HexColor("#9aa4b2")),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ALIGN", (6, 1), (10, -1), "RIGHT"),
-    ]))
+        ("ALIGN", (3, 1), (c_lab - 1, -1), "CENTER"),
+        ("ALIGN", (c_lab, 1), (c_lab + 4, -1), "RIGHT"),
+    ] + [("BACKGROUND", (4 + 3 * n, 2), (6 + 3 * n, -2), colors.HexColor("#f7f9fc" if n % 2 == 0 else "#fbfaf5"))
+         for n in range(len(nombres_pausa))]))
     story.append(tbl)
-    story.append(Paragraph("Tiempos en horas:minutos. * = checada manual autorizada.", small))
+    story.append(Paragraph(
+        "Horas reales de checada; tiempos en horas:minutos. * = checada manual autorizada. "
+        "† = hora corregida por un ajuste autorizado (la checada original se conserva en el registro).", small))
     story.append(Spacer(1, 4))
 
     if emp.get("resumen_incidencias"):
@@ -177,7 +255,7 @@ def _employee_story(payload: dict, payload_hash: str, emp: dict, ack: Optional[P
     firma = Table([
         ["", "", "", ""],
         [Paragraph(f"Firma de la persona trabajadora<br/><b>{emp.get('nombre') or ''}</b>", ParagraphStyle("c", parent=small, alignment=1)), "", "Huella dactilar\n(índice derecho)", "Nombre y firma de quien entrega"],
-    ], colWidths=[68 * mm, 6 * mm, 32 * mm, 68 * mm], rowHeights=[30 * mm, 10 * mm])
+    ], colWidths=[85 * mm, 20 * mm, 32 * mm, 85 * mm], rowHeights=[30 * mm, 10 * mm])
     firma.setStyle(TableStyle([
         ("LINEABOVE", (0, 1), (0, 1), 0.6, colors.black),
         ("LINEABOVE", (3, 1), (3, 1), 0.6, colors.black),
@@ -209,7 +287,7 @@ def build_acuses_pdf(snapshot: PayrollPeriodSnapshot, pins: Optional[List[str]],
     payload = json.loads(snapshot.payload)
     styles = getSampleStyleSheet()
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=letter, leftMargin=10 * mm, rightMargin=10 * mm,
+    doc = SimpleDocTemplate(buf, pagesize=landscape(letter), leftMargin=10 * mm, rightMargin=10 * mm,
                             topMargin=10 * mm, bottomMargin=10 * mm,
                             title=f"Acuses {payload['periodo']['fecha_inicio']} v{payload['periodo']['version']}")
     story: List = []
