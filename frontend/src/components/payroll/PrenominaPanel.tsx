@@ -18,12 +18,17 @@ import {
   type PeriodValidation,
   type PeriodVersion,
 } from '@/api/prenomina';
+import { ReclamacionesPanel } from './ReclamacionesPanel';
 
 interface Props {
   periodId: string;
   status: string;
+  fechaInicio: string;
+  fechaFin: string;
+  reclamacionesHasta?: string | null;
   refreshKey?: unknown;
   onNotify: (text: string, type: 'success' | 'error') => void;
+  onChanged?: () => void;
 }
 
 const deliveryColor: Record<string, string> = {
@@ -40,7 +45,7 @@ const ackColor: Record<AckStatus, string> = {
   se_nego_a_firmar: 'text-rose-400',
 };
 
-export const PrenominaPanel: React.FC<Props> = ({ periodId, status, refreshKey, onNotify }) => {
+export const PrenominaPanel: React.FC<Props> = ({ periodId, status, fechaInicio, fechaFin, reclamacionesHasta, refreshKey, onNotify, onChanged }) => {
   const [validation, setValidation] = useState<PeriodValidation | null>(null);
   const [versions, setVersions] = useState<PeriodVersion[]>([]);
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
@@ -73,8 +78,10 @@ export const PrenominaPanel: React.FC<Props> = ({ periodId, status, refreshKey, 
     const d = draft[a.pin];
     if (!d) return;
     try {
-      await captureAcuse(periodId, a.pin, d.status, d.obs || undefined);
-      onNotify(`Acuse ${a.folio} registrado: ${ACK_LABEL[d.status]}.`, 'success');
+      const r = await captureAcuse(periodId, a.pin, d.status, d.obs || undefined) as { reclamacion?: string | null };
+      onNotify(`Acuse ${a.folio} registrado: ${ACK_LABEL[d.status]}.` +
+        (r?.reclamacion ? ` Las observaciones quedaron como reclamación ${r.reclamacion}: resuélvala antes del cierre.` : ''), 'success');
+      onChanged?.();
       setDraft(prev => {
         const n = { ...prev };
         delete n[a.pin];
@@ -100,18 +107,26 @@ export const PrenominaPanel: React.FC<Props> = ({ periodId, status, refreshKey, 
         </Button>
       </div>
 
+      {validation && !validation.flujo_activo && status === 'abierto' && (
+        <div className="rounded-lg border border-slate-500/40 bg-slate-500/5 p-3 text-xs text-slate-300">
+          El flujo de publicación y envío a nómina está desactivado. Los tiempos cuentan para nómina desde la semana del{' '}
+          <b>{new Date(`${validation.registro_inicio}T00:00:00`).toLocaleDateString('es-MX', { dateStyle: 'long' })}</b>; se activa en
+          Cumplimiento → Integración con nómina. Mientras tanto puede revisar y corregir la semana.
+        </div>
+      )}
+
       {/* Validación previa */}
-      {validation && status === 'abierto' && (
+      {validation && (status === 'abierto' || status === 'publicado') && (validation.pendientes.length > 0 || status === 'abierto') && (
         <div className={`rounded-lg border p-3 text-xs space-y-2 ${validation.pendientes.length ? 'border-rose-500/40 bg-rose-500/5' : 'border-emerald-500/30 bg-emerald-500/5'}`}>
           {validation.pendientes.length === 0 ? (
             <div className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-              <CheckCircle2 className="h-3.5 w-3.5" /> Sin pendientes: el periodo puede cerrarse. Al cerrar se recalcula la semana, se
-              congela una versión con huella SHA-256, se sella y se envía al sistema de nómina.
+              <CheckCircle2 className="h-3.5 w-3.5" /> Sin pendientes: la semana puede publicarse. Al publicar se recalcula, se congela
+              una versión con huella SHA-256, se envía a nómina para que el trabajador la vea (aún no se paga) y se imprimen los acuses para firma.
             </div>
           ) : (
             <>
               <div className="flex items-center gap-1.5 text-rose-400 font-semibold">
-                <AlertTriangle className="h-3.5 w-3.5" /> {validation.pendientes.length} pendiente(s) impiden el cierre:
+                <AlertTriangle className="h-3.5 w-3.5" /> {validation.pendientes.length} pendiente(s) impiden {status === 'abierto' ? 'publicar' : 'el cierre'}:
               </div>
               <ul className="space-y-0.5 max-h-40 overflow-y-auto">
                 {validation.pendientes.map((p, i) => (
@@ -173,6 +188,15 @@ export const PrenominaPanel: React.FC<Props> = ({ periodId, status, refreshKey, 
             </tbody>
           </table>
         </div>
+      )}
+
+      {/* Reclamaciones */}
+      {status !== 'abierto' && (
+        <ReclamacionesPanel
+          periodId={periodId} status={status} reclamacionesHasta={reclamacionesHasta} fechaInicio={fechaInicio} fechaFin={fechaFin}
+          trabajadores={(acuses?.acuses ?? []).map(a => ({ pin: a.pin, nombre: a.nombre }))}
+          refreshKey={refreshKey} onNotify={onNotify} onChanged={onChanged}
+        />
       )}
 
       {/* Entregas */}

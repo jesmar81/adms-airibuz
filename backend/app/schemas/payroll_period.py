@@ -14,7 +14,7 @@ class PayrollPeriodBase(BaseModel):
 
 class PayrollPeriodResponse(PayrollPeriodBase):
     id: uuid.UUID
-    status: str = "abierto"  # 'abierto', 'cerrado'
+    status: str = "abierto"  # abierto | publicado | cerrado | enviado
     cerrado_por: Optional[str] = None
     cerrado_at: Optional[datetime] = None
     version: Optional[int] = 0
@@ -22,6 +22,11 @@ class PayrollPeriodResponse(PayrollPeriodBase):
     reabierto_por: Optional[str] = None
     reabierto_at: Optional[datetime] = None
     enviado_at: Optional[datetime] = None
+    publicado_por: Optional[str] = None
+    publicado_at: Optional[datetime] = None
+    reclamaciones_hasta: Optional[datetime] = None
+    cierre_programado: Optional[datetime] = None
+    cierre_bloqueo: Optional[str] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

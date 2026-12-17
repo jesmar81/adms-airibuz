@@ -39,3 +39,18 @@ def deliver_webhook_task(delivery_id: str) -> str:
 @celery_app.task(name="dispatch_due_webhooks_task")
 def dispatch_due_webhooks_task() -> str:
     return f"procesadas={asyncio.run(_dispatch_due())}"
+
+
+async def _auto_close() -> list:
+    from app.services.payroll_workflow import cerrar_vencidos
+    async with AsyncWorkerSessionLocal() as db:
+        return await cerrar_vencidos(db)
+
+
+@celery_app.task(name="prenomina_auto_close_task")
+def prenomina_auto_close_task() -> str:
+    """Cierra las semanas publicadas cuyo plazo de reclamaciones venció (si el flujo está activo)."""
+    res = asyncio.run(_auto_close())
+    for r in res:
+        logger.info("Cierre automático de pre-nómina: %s", r)
+    return "; ".join(res) or "nada que cerrar"

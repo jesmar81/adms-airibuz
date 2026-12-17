@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { fechaMx } from '@/lib/utils';
 import {
-  AlertTriangle, CheckCircle2, Download, FileClock, Link2, Plug, Save, Scale, ShieldCheck, Stamp, Building2,
+  AlertTriangle, CalendarClock, CheckCircle2, Download, FileClock, Link2, Plug, Save, Scale, ShieldCheck, Stamp, Building2,
 } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
@@ -14,12 +14,12 @@ import {
 } from '@/api/integrity';
 import {
   createWebhook, getCompany, type CompanyData, listConcepts, listWebhooks, putCompany, testWebhook, updateConcept, updateWebhook,
-  type Concept, type WebhookEndpoint,
+  type Concept, type WebhookEndpoint, type Flujo, getFlujo, putFlujo, putCorreccionesSecret,
 } from '@/api/prenomina';
 import { DIAS, getWeekStart, putWeekStart } from '@/api/labor';
 import { LaborCompliancePanel } from '@/components/shifts/LaborCompliancePanel';
 
-const EVENTOS = ['prenomina.tiempos', 'prenomina.incidencias'];
+const EVENTOS = ['prenomina.tiempos', 'prenomina.incidencias', 'prenomina.cierre', 'correccion.resuelta'];
 const card = 'rounded-xl border border-border/80 bg-card p-4 space-y-3';
 const input = 'h-8 rounded border border-border bg-background px-2 text-xs';
 
@@ -153,6 +153,77 @@ const IntegrityTab: React.FC = () => {
   );
 };
 
+/* ------------------------------------------------------------------ Flujo semanal de pre-nómina */
+const FlowCard: React.FC = () => {
+  const { user, can } = useAuth();
+  const [f, setF] = useState<Flujo | null>(null);
+  const [dias, setDias] = useState(2);
+  const [hora, setHora] = useState('09:00');
+  const [secreto, setSecreto] = useState('');
+  const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const isAdmin = user?.role === 'admin' || user?.role === 'superadmin' || !!(user as any)?.is_superadmin;
+  const canEdit = can('payroll', 'update');
+
+  const load = useCallback(() => {
+    getFlujo().then(x => { setF(x); setDias(x.dias_reclamacion); setHora(x.hora_cierre); }).catch(e => setMsg({ text: e.message, ok: false }));
+  }, []);
+  useEffect(load, [load]);
+
+  const err = (e: any) => setMsg({ text: typeof e?.data?.detail === 'string' ? e.data.detail : e.message, ok: false });
+  const inicio = f ? new Date(`${f.registro_inicio}T00:00:00`).toLocaleDateString('es-MX', { dateStyle: 'long' }) : '';
+
+  if (!f) return <div className={card}><Msg m={msg} /></div>;
+  return (
+    <div className={card}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-sm font-semibold"><CalendarClock className="h-4 w-4 text-primary" /> Flujo semanal de pre-nómina</div>
+        <Badge variant="outline" className={f.activo ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-slate-500/15 text-slate-300 border-slate-500/30'}>
+          {f.activo ? 'Activo' : 'Desactivado'}
+        </Badge>
+      </div>
+      <ol className="text-xs text-muted-foreground list-decimal pl-5 space-y-0.5">
+        <li>Terminada la semana, RRHH la <b>publica</b>: se envían tiempos e incidencias al portal de nómina para que cada trabajador los vea (todavía no se pagan) y se imprimen los acuses para firma.</li>
+        <li>El trabajador tiene <b>{f.dias_reclamacion} días</b> para reclamar: en persona, anotándolo en el acuse o desde el portal.</li>
+        <li>Al vencer el plazo, el sistema <b>cierra solo</b> el siguiente día hábil a las {f.hora_cierre} (si el miércoles es festivo, el jueves) y envía <code>prenomina.cierre</code>: hasta entonces la nómina no toma la semana.</li>
+      </ol>
+      <div className="text-xs">
+        Los tiempos cuentan para nómina desde la semana del <b>{inicio}</b>.{' '}
+        {f.activo
+          ? <>Activado por {f.activado_por} el {f.activado_at ? new Date(f.activado_at).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' }) : ''}.</>
+          : f.puede_activar ? 'Ya puede activarse.' : <span className="text-amber-400">No puede activarse antes de esa fecha.</span>}
+      </div>
+      <div className="flex flex-wrap items-end gap-3 text-xs">
+        <label className="flex items-center gap-2">
+          Activo
+          <Switch checked={f.activo} disabled={!isAdmin || (!f.activo && !f.puede_activar)}
+            onCheckedChange={v => {
+              if (!window.confirm(v ? '¿Activar el flujo? Desde ahora las semanas se publican y se cierran solas para enviarse a nómina.' : '¿Desactivar el flujo? Las semanas publicadas no se cerrarán solas.')) return;
+              putFlujo({ activo: v }).then(x => { setF(x); setMsg({ text: v ? 'Flujo activado.' : 'Flujo desactivado.', ok: true }); }).catch(err);
+            }} />
+        </label>
+        <label>Días para reclamar<br /><input type="number" min={1} max={7} className={`${input} w-20`} value={dias} disabled={!canEdit} onChange={e => setDias(Number(e.target.value))} /></label>
+        <label>Hora del cierre automático<br /><input type="time" className={`${input} w-28`} value={hora} disabled={!canEdit} onChange={e => setHora(e.target.value)} /></label>
+        {canEdit && (dias !== f.dias_reclamacion || hora !== f.hora_cierre) && (
+          <Button size="sm" onClick={() => putFlujo({ dias_reclamacion: dias, hora_cierre: hora }).then(x => { setF(x); setMsg({ text: 'Plazos guardados.', ok: true }); }).catch(err)}>
+            <Save className="h-3.5 w-3.5 mr-1" /> Guardar plazos
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-end gap-2 text-xs border-t border-border/60 pt-3">
+        <label className="flex-1 min-w-[260px]">
+          Secreto para las reclamaciones que envía Frappe ({f.tiene_secreto_correcciones ? 'configurado; escriba uno nuevo para cambiarlo' : 'sin configurar'})<br />
+          <input type="password" className={`${input} w-full`} placeholder="Mínimo 16 caracteres; el mismo va en ADMS Settings → correcciones_secret"
+            value={secreto} disabled={!isAdmin} onChange={e => setSecreto(e.target.value)} />
+        </label>
+        {isAdmin && secreto.length >= 16 && (
+          <Button size="sm" onClick={() => putCorreccionesSecret(secreto).then(() => { setSecreto(''); load(); setMsg({ text: 'Secreto de reclamaciones guardado.', ok: true }); }).catch(err)}>Guardar secreto</Button>
+        )}
+      </div>
+      <Msg m={msg} />
+    </div>
+  );
+};
+
 /* ------------------------------------------------------------------ Integración con nómina */
 const emptyWh = { nombre: '', url: '', secreto: '', cabeceras: '', eventos: EVENTOS, activo: true };
 
@@ -198,15 +269,17 @@ const IntegrationTab: React.FC = () => {
 
   return (
     <div className="space-y-4">
+      <FlowCard />
       <div className={card}>
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-semibold"><Plug className="h-4 w-4 text-primary" /> Destinos webhook (sistema de nómina Frappe)</div>
           {canEdit && edit === null && <Button size="sm" onClick={() => { setEdit('new'); setForm({ ...emptyWh }); }}>Agregar destino</Button>}
         </div>
         <p className="text-xs text-muted-foreground">
-          Al cerrar cada semana se envían dos POST JSON firmados con HMAC-SHA256: <code>prenomina.tiempos</code> (la semana completa para
-          mostrar al trabajador) y <code>prenomina.incidencias</code> (lo que se descuenta o se paga). Si se reabre y vuelve a cerrar, llega
-          la versión nueva con <code>reemplaza_version</code>. Guía del receptor: docs/integracion-nomina-frappe.md.
+          POST JSON firmados con HMAC-SHA256. Al <b>publicar</b> (y en cada versión corregida): <code>prenomina.tiempos</code> (detalle para el
+          trabajador) y <code>prenomina.incidencias</code> (lo único que se descuenta o se paga), con <code>reemplaza_version</code>. Al
+          <b>cerrar</b>: <code>prenomina.cierre</code> (versión y documento_sha256 definitivos; desde ahí la nómina la toma). Al resolver una
+          reclamación hecha en el portal: <code>correccion.resuelta</code>. Guía del receptor: docs/PROMPT_FRAPPE.md.
         </p>
         <table className="w-full text-xs">
           <thead className="text-muted-foreground"><tr><th className="text-left">Nombre</th><th className="text-left">URL</th><th className="text-left">Eventos</th><th className="text-left">Activo</th><th></th></tr></thead>
@@ -231,7 +304,7 @@ const IntegrationTab: React.FC = () => {
             <label>URL (https)<br /><input className={`${input} w-full`} placeholder="https://nomina.miempresa.com/api/method/adms.recibir" value={form.url} onChange={e => setForm({ ...form, url: e.target.value })} /></label>
             <label>Secreto HMAC {edit !== 'new' && '(vacío = conservar)'}<br /><input type="password" className={`${input} w-full`} value={form.secreto} onChange={e => setForm({ ...form, secreto: e.target.value })} /></label>
             <label>Cabeceras extra (JSON) {edit !== 'new' && '(vacío = conservar)'}<br /><input className={`${input} w-full font-mono`} placeholder='{"Authorization": "token api_key:api_secret"}' value={form.cabeceras} onChange={e => setForm({ ...form, cabeceras: e.target.value })} /></label>
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-4 md:col-span-2">
               {EVENTOS.map(ev => (
                 <label key={ev} className="flex items-center gap-1.5">
                   <input type="checkbox" checked={form.eventos.includes(ev)} onChange={e => setForm({ ...form, eventos: e.target.checked ? [...form.eventos, ev] : form.eventos.filter(x => x !== ev) })} />

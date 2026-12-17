@@ -40,6 +40,11 @@ celery_app.conf.update(
             "task": "dispatch_due_webhooks_task",
             "schedule": 120.0,
         },
+        # Flujo semanal: cierre automático al vencer el plazo de reclamaciones
+        "prenomina-auto-close": {
+            "task": "prenomina_auto_close_task",
+            "schedule": crontab(minute="*/15"),
+        },
         "integrity-retry-pending-seals": {
             "task": "integrity_retry_pending_seals_task",
             "schedule": crontab(minute=45),

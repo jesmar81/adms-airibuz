@@ -1,6 +1,7 @@
 """
-Periodos SEMANALES de pre-nómina: alta, consulta consolidada (en minutos), cierre con versión
-inmutable + webhooks a nómina, reapertura controlada y baja de periodos nunca cerrados.
+Periodos SEMANALES de pre-nómina: alta, consulta consolidada (en minutos), publicación (revisión y
+firma del trabajador), cierre con versión inmutable + webhooks a nómina, reapertura controlada y baja
+de periodos nunca publicados. El flujo completo está en app/services/payroll_workflow.py.
 """
 import uuid
 from datetime import date, datetime, timezone
@@ -160,77 +161,81 @@ async def get_payroll_period_detail(
     )
 
 
-@router.put("/{period_id}/close", response_model=PayrollPeriodResponse)
-async def close_payroll_period(
+def _flujo_http(e) -> HTTPException:
+    if e.detalle:
+        return HTTPException(status_code=e.status_code, detail={"mensaje": e.mensaje, "pendientes": e.detalle})
+    return HTTPException(status_code=e.status_code, detail=e.mensaje)
+
+
+@router.put("/{period_id}/publicar", response_model=PayrollPeriodResponse)
+async def publish_payroll_period(
     period_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    current_user: UserProfile = Depends(require_permission("payroll", "update")),
 ):
     """
-    Cierra el periodo y congela una VERSIÓN inmutable de la pre-nómina:
-      1. Recalcula todos los días del periodo.
-      2. Bloquea el cierre si hay jornadas pendientes, ajustes o tiempo extra sin resolver.
-      3. Guarda el documento canónico con su SHA-256 (no puede modificarse ni borrarse).
-      4. Genera los acuses a imprimir por trabajador y las entregas de webhook al sistema de nómina.
-      5. Solicita un sello de tiempo RFC 3161 de la bitácora.
+    Publica la semana terminada: congela una versión inmutable, envía `prenomina.tiempos` y
+    `prenomina.incidencias` para que el trabajador la vea (la nómina no la toma hasta el cierre),
+    genera los acuses para firma y abre el plazo de reclamaciones. Con la semana ya publicada, publica
+    una versión corregida (reemplaza a la anterior). Bloquea si hay pendientes sin resolver.
     """
-    from datetime import timedelta
-    from app.models.prenomina import PayrollPeriodSnapshot
-    from app.services.app_settings import get_week_start
-    from app.services.prenomina import blocking_issues, build_period_payload, canonical_json, sha256_hex
-    from app.services.acknowledgments import create_acknowledgments
-    from app.services.webhooks import create_deliveries
-    from app.workers import dispatch
-    from app.workers.tasks import summary_calculator
+    from app.services.payroll_workflow import FlujoError, publicar
 
     period = await db.get(PayrollPeriod, period_id)
     if not period:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Periodo no encontrado.")
-    if period.status != "abierto":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"El periodo ya está '{period.status}'.")
+    try:
+        return await publicar(db, period, current_user.full_name or current_user.username)
+    except FlujoError as e:
+        raise _flujo_http(e)
 
-    # 1. Recalcular todo el periodo con las reglas vigentes
-    f = period.fecha_inicio
-    while f <= period.fecha_fin:
-        await summary_calculator.calculate_daily_summary_async(f)
-        f += timedelta(days=1)
-    db.expire_all()
-    await db.refresh(period)
 
-    # 2. Bloqueos
-    issues = await blocking_issues(db, period)
-    if issues:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={"mensaje": f"No se puede cerrar: {len(issues)} pendiente(s) por resolver.", "pendientes": issues},
-        )
+@router.put("/{period_id}/close", response_model=PayrollPeriodResponse)
+async def close_payroll_period(
+    period_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("payroll", "update")),
+):
+    """
+    Cierre definitivo de una semana publicada (normalmente lo hace solo el sistema al vencer el plazo).
+    Solo después del plazo de reclamaciones y sin reclamaciones pendientes. Si hubo cambios sin publicar,
+    envía primero la versión final; después `prenomina.cierre`, con el que la nómina ya puede tomarla.
+    """
+    from app.services.payroll_workflow import FlujoError, cerrar
 
-    # 3. Versión inmutable
-    actor = current_user.full_name or current_user.username
-    version = (period.version or 0) + 1
-    payload = await build_period_payload(db, period, version, await get_week_start(db), actor)
-    documento = canonical_json(payload)
-    snapshot = PayrollPeriodSnapshot(
-        id=uuid.uuid4(), period_id=period.id, version=version, payload=documento,
-        payload_hash=sha256_hex(documento), empleados=len(payload["empleados"]), created_by=actor,
-    )
-    db.add(snapshot)
-    period.version = version
-    period.status = "cerrado"
-    period.cerrado_por = actor
-    period.cerrado_at = datetime.now(timezone.utc)
-    await db.flush()
+    period = await db.get(PayrollPeriod, period_id)
+    if not period:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Periodo no encontrado.")
+    try:
+        return await cerrar(db, period, current_user.full_name or current_user.username)
+    except FlujoError as e:
+        raise _flujo_http(e)
 
-    # 4. Acuses y entregas
-    await create_acknowledgments(db, period, snapshot, payload)
-    deliveries = await create_deliveries(db, period, snapshot)
-    await db.commit()
-    await db.refresh(period)
 
-    for d in deliveries:
-        dispatch.enqueue("deliver_webhook_task", str(d.id))
-    dispatch.enqueue("integrity_seal_now_task", "cierre_periodo")
-    return period
+class PlazoPayload(BaseModel):
+    hasta: date = Field(..., description="Último día (inclusive) para reclamar")
+    motivo: str = Field(..., min_length=10, max_length=1000)
+
+
+@router.put("/{period_id}/plazo", response_model=PayrollPeriodResponse)
+async def extend_claim_window(
+    period_id: uuid.UUID,
+    payload: PlazoPayload,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Extiende el plazo de reclamaciones de una semana publicada (solo administrador, con motivo)."""
+    from app.services.payroll_workflow import FlujoError, extender_plazo
+
+    if current_user.role not in ("admin", "superadmin") and not getattr(current_user, "is_superadmin", False):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Solo un administrador extiende el plazo.")
+    period = await db.get(PayrollPeriod, period_id)
+    if not period:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Periodo no encontrado.")
+    try:
+        return await extender_plazo(db, period, payload.hasta, payload.motivo, current_user.full_name or current_user.username)
+    except FlujoError as e:
+        raise _flujo_http(e)
 
 
 class ReopenPayload(BaseModel):
@@ -260,6 +265,8 @@ async def reopen_payroll_period(
     period.status = "abierto"
     period.cerrado_por = None
     period.cerrado_at = None
+    period.cierre_programado = None
+    period.cierre_bloqueo = None
     period.motivo_reapertura = payload.motivo.strip()
     period.reabierto_por = current_user.full_name or current_user.username
     period.reabierto_at = datetime.now(timezone.utc)
