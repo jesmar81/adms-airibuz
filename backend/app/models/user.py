@@ -30,6 +30,7 @@ class BiometricUser(Base, TimestampMixin):
 
     # Campos específicos para gestión de trabajadores en México (LFT / IMSS / SAT)
     numero_trabajador: Mapped[Optional[str]] = mapped_column(String(50), nullable=True, index=True)
+    frappe_employee_id: Mapped[Optional[str]] = mapped_column(String(140), nullable=True, index=True)  # Employee.name en Frappe
     nombres: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     apellido_paterno: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     apellido_materno: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)

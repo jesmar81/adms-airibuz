@@ -14,7 +14,7 @@ import {
 } from '@/api/integrity';
 import {
   createWebhook, getCompany, type CompanyData, listConcepts, listWebhooks, putCompany, testWebhook, updateConcept, updateWebhook,
-  type Concept, type WebhookEndpoint, type Flujo, getFlujo, putFlujo, putCorreccionesSecret,
+  type Concept, type WebhookEndpoint, type Flujo, getFlujo, putFlujo, putCorreccionesSecret, getEmpleadosSecretStatus, putEmpleadosSecret,
 } from '@/api/prenomina';
 import { DIAS, getWeekStart, putWeekStart } from '@/api/labor';
 import { LaborCompliancePanel } from '@/components/shifts/LaborCompliancePanel';
@@ -160,12 +160,15 @@ const FlowCard: React.FC = () => {
   const [dias, setDias] = useState(2);
   const [hora, setHora] = useState('09:00');
   const [secreto, setSecreto] = useState('');
+  const [secretoEmp, setSecretoEmp] = useState('');
+  const [empConfig, setEmpConfig] = useState(false);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin' || !!(user as any)?.is_superadmin;
   const canEdit = can('payroll', 'update');
 
   const load = useCallback(() => {
     getFlujo().then(x => { setF(x); setDias(x.dias_reclamacion); setHora(x.hora_cierre); }).catch(e => setMsg({ text: e.message, ok: false }));
+    getEmpleadosSecretStatus().then(x => setEmpConfig(x.configurado)).catch(() => {});
   }, []);
   useEffect(load, [load]);
 
@@ -217,6 +220,16 @@ const FlowCard: React.FC = () => {
         </label>
         {isAdmin && secreto.length >= 16 && (
           <Button size="sm" onClick={() => putCorreccionesSecret(secreto).then(() => { setSecreto(''); load(); setMsg({ text: 'Secreto de reclamaciones guardado.', ok: true }); }).catch(err)}>Guardar secreto</Button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-end gap-2 text-xs">
+        <label className="flex-1 min-w-[260px]">
+          Secreto para los trabajadores que envía Frappe ({empConfig ? 'configurado; escriba uno nuevo para cambiarlo' : 'sin configurar'})<br />
+          <input type="password" className={`${input} w-full`} placeholder="Mínimo 16 caracteres; distinto a los otros dos; el mismo va en ADMS Settings de Frappe"
+            value={secretoEmp} disabled={!isAdmin} onChange={e => setSecretoEmp(e.target.value)} />
+        </label>
+        {isAdmin && secretoEmp.length >= 16 && (
+          <Button size="sm" onClick={() => putEmpleadosSecret(secretoEmp).then(() => { setSecretoEmp(''); load(); setMsg({ text: 'Secreto de trabajadores guardado.', ok: true }); }).catch(err)}>Guardar secreto</Button>
         )}
       </div>
       <Msg m={msg} />
