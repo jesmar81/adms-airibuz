@@ -590,28 +590,6 @@ XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 MAX_IMPORT_BYTES = 5 * 1024 * 1024
 
 
-async def _import_context(db: AsyncSession, hoy: date):
-    """Turnos activos (por nombre) y trabajadores existentes (por PIN) con su turno vigente hoy."""
-    shifts = (await db.execute(select(Shift).where(Shift.is_active.is_(True)).order_by(Shift.nombre))).scalars().all()
-    turnos = {s.nombre.strip().lower(): s for s in shifts}
-    users = (await db.execute(select(BiometricUser))).scalars().all()
-    vigentes = dict((await db.execute(
-        select(UserShift.biometric_user_id, Shift.nombre)
-        .join(Shift, Shift.id == UserShift.shift_id)
-        .where(UserShift.start_date <= hoy, (UserShift.end_date.is_(None) | (UserShift.end_date >= hoy)))
-        .order_by(UserShift.start_date.asc())
-    )).all())
-    existentes = {
-        u.pin.strip(): {
-            "user": u, "id": u.id, "activo": u.is_active, "curp": (u.curp or "").upper() or None,
-            "numero_trabajador": u.numero_trabajador, "puesto": u.puesto, "nombre": u.name,
-            "turno": vigentes.get(u.id), "tiene_turno": u.id in vigentes,
-        }
-        for u in users
-    }
-    return shifts, turnos, existentes
-
-
 def _preview_payload(revisiones: list) -> dict:
     return {
         "total": len(revisiones),
@@ -632,7 +610,7 @@ async def get_user_import_template(
 ):
     """Plantilla de Excel (.xlsx) con listas de turnos y estados, ayudas por columna e instrucciones."""
     hoy = hoy_mx()
-    shifts, _, existentes = await _import_context(db, hoy)
+    shifts, _, existentes = await wi.import_context(db, hoy)
     filas = []
     if incluir_actuales:
         for pin, e in sorted(existentes.items(), key=lambda kv: (len(kv[0]), kv[0])):
@@ -676,7 +654,7 @@ async def parse_user_import_file(
     if not rows:
         raise HTTPException(status_code=400, detail="La hoja «Trabajadores» no tiene renglones con datos.")
     hoy = hoy_mx()
-    _, turnos, existentes = await _import_context(db, hoy)
+    _, turnos, existentes = await wi.import_context(db, hoy)
     revisiones = wi.validate_rows(rows, existentes, turnos, hoy, mode)
     return {"rows": rows, "preview": _preview_payload(revisiones)}
 
@@ -689,7 +667,7 @@ async def preview_user_import(
 ):
     """Revisa filas ya leídas (CSV o pegadas desde Excel) sin guardar nada."""
     hoy = hoy_mx()
-    _, turnos, existentes = await _import_context(db, hoy)
+    _, turnos, existentes = await wi.import_context(db, hoy)
     rows = [r.model_dump(exclude_none=True, mode="json") for r in payload.users]
     return _preview_payload(wi.validate_rows(rows, existentes, turnos, hoy, payload.mode))
 
@@ -712,7 +690,7 @@ async def import_users(
     if not payload.users:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No se proporcionaron trabajadores para importar.")
     hoy = hoy_mx()
-    _, turnos, existentes = await _import_context(db, hoy)
+    _, turnos, existentes = await wi.import_context(db, hoy)
     rows = [r.model_dump(exclude_none=True, mode="json") for r in payload.users]
     revisiones = wi.validate_rows(rows, existentes, turnos, hoy, payload.mode)
 

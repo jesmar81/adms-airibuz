@@ -22,6 +22,11 @@ from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.shift import Shift, UserShift
+from app.models.user import BiometricUser
 
 HOJA_DATOS = "Trabajadores"
 
@@ -471,3 +476,25 @@ def validate_rows(
             rev.accion = "error"
         revisiones.append(rev)
     return revisiones
+
+
+async def import_context(db: AsyncSession, hoy: date):
+    """Turnos activos (por nombre) y trabajadores existentes (por PIN) con su turno vigente hoy."""
+    shifts = (await db.execute(select(Shift).where(Shift.is_active.is_(True)).order_by(Shift.nombre))).scalars().all()
+    turnos = {s.nombre.strip().lower(): s for s in shifts}
+    users = (await db.execute(select(BiometricUser))).scalars().all()
+    vigentes = dict((await db.execute(
+        select(UserShift.biometric_user_id, Shift.nombre)
+        .join(Shift, Shift.id == UserShift.shift_id)
+        .where(UserShift.start_date <= hoy, (UserShift.end_date.is_(None) | (UserShift.end_date >= hoy)))
+        .order_by(UserShift.start_date.asc())
+    )).all())
+    existentes = {
+        u.pin.strip(): {
+            "user": u, "id": u.id, "activo": u.is_active, "curp": (u.curp or "").upper() or None,
+            "numero_trabajador": u.numero_trabajador, "puesto": u.puesto, "nombre": u.name,
+            "turno": vigentes.get(u.id), "tiene_turno": u.id in vigentes,
+        }
+        for u in users
+    }
+    return shifts, turnos, existentes

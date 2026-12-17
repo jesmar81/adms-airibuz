@@ -106,6 +106,10 @@ export const putFlujo = (p: Partial<Pick<Flujo, 'activo' | 'dias_reclamacion' | 
 export const putCorreccionesSecret = (secreto: string) =>
   apiClient<{ ok: boolean }>('/prenomina/flujo/secreto-correcciones', { method: 'PUT', body: JSON.stringify({ secreto }) });
 
+export const getEmpleadosSecretStatus = () => apiClient<{ configurado: boolean }>('/empleados/secreto');
+export const putEmpleadosSecret = (secreto: string) =>
+  apiClient<{ ok: boolean }>('/empleados/secreto', { method: 'PUT', body: JSON.stringify({ secreto }) });
+
 export type CorreccionEstatus = 'pendiente' | 'aprobada' | 'rechazada';
 export interface Correccion {
   id: string; folio: string; origen: 'frappe' | 'presencial' | 'acuse'; pin: string; nombre?: string | null;
