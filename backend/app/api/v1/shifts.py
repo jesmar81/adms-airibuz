@@ -13,6 +13,8 @@ from app.schemas.labor import DayScheduleOut
 from app.schemas.shift import ShiftCreate, ShiftResponse, ShiftUpdate, UserShiftAssign
 from app.core.hoy import hoy_mx
 
+from app.services.shift_assignment import assign_shift
+
 router = APIRouter(prefix="/shifts", tags=["Turnos y Horarios"])
 
 
@@ -147,23 +149,7 @@ async def assign_shift_to_user(
     if not res_shift.scalar_one_or_none():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Turno no encontrado")
 
-    # Cerrar asignaciones anteriores activas para evitar solapamientos
-    stmt_prev = select(UserShift).where(
-        UserShift.biometric_user_id == payload.user_id,
-        UserShift.end_date.is_(None),
-    )
-    prev_assignments = (await db.execute(stmt_prev)).scalars().all()
-    for prev in prev_assignments:
-        prev.end_date = payload.start_date
-
-    assignment = UserShift(
-        id=uuid.uuid4(),
-        biometric_user_id=payload.user_id,
-        shift_id=payload.shift_id,
-        start_date=payload.start_date,
-        end_date=payload.end_date,
-    )
-    db.add(assignment)
+    await assign_shift(db, payload.user_id, payload.shift_id, payload.start_date, payload.end_date)
     await db.commit()
     return {"message": "Turno asignado exitosamente al empleado."}
 

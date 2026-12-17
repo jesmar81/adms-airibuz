@@ -41,7 +41,8 @@ export async function apiClient<T>(
   const token = getAuthToken();
 
   const headers = new Headers(options.headers || {});
-  headers.set('Content-Type', 'application/json');
+  // Con FormData el navegador pone el Content-Type multipart con su boundary.
+  if (!(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   headers.set('Accept', 'application/json');
 
   if (token) {
