@@ -59,18 +59,18 @@ def test_payroll_period_crud_endpoints(client: TestClient, supervisor_user):
         assert (data["fecha_inicio"], data["fecha_fin"], data["tipo"]) == ("2026-10-12", "2026-10-18", "semanal")
         app.dependency_overrides[get_current_user] = lambda: supervisor_user
 
-        # 2. Cerrar periodo: recalcula la semana, congela la versión 1 y genera acuses/entregas
-        with patch("app.workers.tasks.summary_calculator.calculate_daily_summary_async", new_callable=AsyncMock) as calc, \
-             patch("app.services.prenomina.build_period_payload", new_callable=AsyncMock,
-                   return_value={"empleados": [], "periodo": {}}), \
-             patch("app.services.acknowledgments.create_acknowledgments", new_callable=AsyncMock), \
-             patch("app.services.webhooks.create_deliveries", new_callable=AsyncMock, return_value=[]):
-            res_close = client.put(f"/api/v1/payroll-periods/{period_id}/close")
-        assert res_close.status_code == 200, res_close.text
-        assert calc.await_count == 7  # 12 al 18 de octubre
-        assert mock_period.status == "cerrado"
-        assert mock_period.version == 1
-        assert mock_period.cerrado_por == "Supervisor de Planta"
+        # 2. Publicar/cerrar requiere permiso de nómina (un supervisor no lo tiene)
+        assert client.put(f"/api/v1/payroll-periods/{period_id}/publicar").status_code == 403
+        assert client.put(f"/api/v1/payroll-periods/{period_id}/close").status_code == 403
+        # Con permiso, pero con el flujo desactivado (antes del 4 de enero de 2027): no se publica
+        app.dependency_overrides[get_current_user] = lambda: UserProfile(
+            id=uuid.uuid4(), username="rh@empresa.com", full_name="RH", role="rh")
+        with patch("app.services.payroll_workflow.get_flujo", new_callable=AsyncMock,
+                   return_value={"activo": False, "dias_reclamacion": 2, "hora_cierre": "09:00"}):
+            res_pub = client.put(f"/api/v1/payroll-periods/{period_id}/publicar")
+        assert res_pub.status_code == 409 and "desactivado" in res_pub.text
+        app.dependency_overrides[get_current_user] = lambda: supervisor_user
+        mock_period.status, mock_period.version, mock_period.cerrado_por = "cerrado", 2, "Cierre automático"
 
         # 3. Reabrir sin motivo o sin rol admin: rechazado
         assert client.put(f"/api/v1/payroll-periods/{period_id}/reopen", json={}).status_code == 422

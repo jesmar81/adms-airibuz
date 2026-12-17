@@ -25,9 +25,13 @@ from app.core import labor_law as ll
 
 MX = zoneinfo.ZoneInfo("America/Mexico_City")
 SCHEMA = "adms.prenomina.v1"
-EVENT_TIEMPOS = "prenomina.tiempos"
-EVENT_INCIDENCIAS = "prenomina.incidencias"
-ALL_EVENTS = (EVENT_TIEMPOS, EVENT_INCIDENCIAS)
+EVENT_TIEMPOS = "prenomina.tiempos"          # cada versión publicada: detalle para el trabajador (informativo)
+EVENT_INCIDENCIAS = "prenomina.incidencias"  # cada versión publicada: lo único que mueve dinero
+EVENT_CIERRE = "prenomina.cierre"            # cierre definitivo: la nómina ya puede tomar esa versión
+EVENT_CORRECCION = "correccion.resuelta"     # respuesta a una reclamación hecha desde Frappe
+ALL_EVENTS = (EVENT_TIEMPOS, EVENT_INCIDENCIAS, EVENT_CIERRE, EVENT_CORRECCION)
+PERIOD_EVENTS = (EVENT_TIEMPOS, EVENT_INCIDENCIAS)
+DATA_EVENTS = (EVENT_TIEMPOS, EVENT_INCIDENCIAS)
 
 
 def canonical_json(obj: Any) -> str:
@@ -198,7 +202,7 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
     for lg in logs:
         local = lg.punch_time.astimezone(MX)
         punches.setdefault((lg.pin, local.date()), []).append({
-            "id": str(lg.id),
+            "checada_id": str(lg.id),
             "hora": local.replace(microsecond=0).isoformat(),
             "origen": "manual" if lg.is_manual else "dispositivo",
             "sentido": lg.status,
@@ -302,9 +306,12 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
 
 
 def event_bodies(payload: dict, payload_hash: str, previous_version: Optional[int]) -> Dict[str, dict]:
-    """Cuerpos de los dos webhooks. Ambos referencian la versión y hash del documento completo."""
+    """Cuerpos de los webhooks de una versión. Todos referencian la versión y hash del documento completo.
+    `periodo.estado` dice si la versión es la publicada (para revisión y firma) o la final (cerrada)."""
     meta = {
         "esquema": payload["esquema"],
+        "periodo_id": payload["periodo"]["id"],
+        "version": payload["periodo"]["version"],
         "periodo": payload["periodo"],
         "documento_sha256": payload_hash,
         "reemplaza_version": previous_version,
@@ -329,6 +336,12 @@ def event_bodies(payload: dict, payload_hash: str, previous_version: Optional[in
         ],
     }
     return {EVENT_TIEMPOS: tiempos, EVENT_INCIDENCIAS: incidencias}
+
+
+def data_fingerprint(payload: dict) -> str:
+    """Huella de lo que importa a la nómina (sin versión, estado ni quién lo generó): si no cambió
+    desde la versión publicada, el cierre no necesita una versión nueva."""
+    return sha256_hex(canonical_json({k: payload.get(k) for k in ("empleados", "conceptos", "limites_legales", "reglas")}))
 
 
 async def blocking_issues(db: AsyncSession, period) -> List[dict]:

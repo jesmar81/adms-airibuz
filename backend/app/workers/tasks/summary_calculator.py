@@ -308,7 +308,8 @@ async def recalculate_week_overtime(db, user: BiometricUser, any_date: date, wee
         select(PayrollPeriod).where(
             PayrollPeriod.fecha_inicio <= wk_end,
             PayrollPeriod.fecha_fin >= wk_start,
-            PayrollPeriod.status != "abierto",
+            # Publicada todavía admite correcciones (reclamaciones); cerrada ya no.
+            PayrollPeriod.status.in_(("cerrado", "enviado")),
         )
     )
     locked_ranges = [(p.fecha_inicio, p.fecha_fin) for p in res_locked.scalars().all()]

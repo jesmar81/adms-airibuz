@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Optional
 
 from pydantic import Field
@@ -70,6 +71,8 @@ class Settings(BaseSettings):
         default="https://freetsa.org/tsr,http://timestamp.digicert.com",
         description="Autoridades de sellado de tiempo RFC 3161, separadas por coma (se usa la primera que responda)",
     )
+    REGISTRO_INICIO: date = Field(default=date(2027, 1, 4),
+        description="Primer lunes en que cuentan los tiempos para nómina; antes no se puede activar el flujo")
     INTEGRITY_SEAL_HOUR: int = Field(default=0, description="Hora local (0-23) del sello diario de la bitácora")
     INTEGRITY_SEAL_MINUTE: int = Field(default=20, description="Minuto del sello diario de la bitácora")
 

@@ -18,7 +18,7 @@ from app.models.vacation import VacationInitialBalance
 from app.models.api_key import APIKeyModel
 from app.models.shift_day_schedule import ShiftDaySchedule
 from app.models.app_setting import AppSetting
-from app.models.prenomina import PayrollPeriodSnapshot, PayrollConcept, WebhookEndpoint, WebhookDelivery, PayrollAcknowledgment
+from app.models.prenomina import PayrollPeriodSnapshot, PayrollConcept, WebhookEndpoint, WebhookDelivery, PayrollAcknowledgment, CorrectionRequest
 
 __all__ = [
     "Base",
@@ -54,5 +54,5 @@ __all__ = [
     "PayrollConcept",
     "WebhookEndpoint",
     "WebhookDelivery",
-    "PayrollAcknowledgment",
+    "PayrollAcknowledgment", "CorrectionRequest",
 ]

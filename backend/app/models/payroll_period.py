@@ -9,8 +9,8 @@ from app.models.base import Base, TimestampMixin
 
 class PayrollPeriod(Base, TimestampMixin):
     """
-    Periodo de nómina (Semanal, Quincenal, Catorcenal, Mensual) para consolidación,
-    cierre oficial y exportación de incidencias a CONTPAQi Nóminas, Aspel NOI, etc.
+    Semana de pre-nómina. Estatus: abierto → publicado (el trabajador ve y firma sus tiempos y puede
+    reclamar) → cerrado (versión final enviada a nómina) → enviado (todas las entregas confirmadas).
     """
     __tablename__ = "payroll_periods"
 
@@ -28,3 +28,9 @@ class PayrollPeriod(Base, TimestampMixin):
     reabierto_por: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     reabierto_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     enviado_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Flujo semanal: publicar → plazo de reclamaciones → cierre (automático)
+    publicado_por: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    publicado_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    reclamaciones_hasta: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cierre_programado: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    cierre_bloqueo: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

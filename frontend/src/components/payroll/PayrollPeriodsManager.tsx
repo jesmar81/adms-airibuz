@@ -13,6 +13,7 @@ import {
   ChevronDown,
   History,
   ShieldCheck,
+  Send,
   X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -32,6 +33,8 @@ import {
   createWeeklyPeriod,
   getPayrollPeriodDetail,
   closePayrollPeriod,
+  publishPayrollPeriod,
+  extendClaimWindow,
   reopenPayrollPeriod,
   deletePayrollPeriod,
 } from '@/api/payrollPeriods';
@@ -42,6 +45,10 @@ import type {
 
 // Helpers para cálculo de semanas ISO y predeterminados semanales
 /** Fecha local YYYY-MM-DD desplazada `offsetWeeks` semanas desde hoy. */
+function fmtMx(iso?: string | null): string {
+  return iso ? new Date(iso).toLocaleString('es-MX', { timeZone: 'America/Mexico_City', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '—';
+}
+
 function localDate(offsetWeeks = 0): string {
   const d = new Date();
   d.setDate(d.getDate() + offsetWeeks * 7);
@@ -219,12 +226,66 @@ export const PayrollPeriodsManager: React.FC = () => {
     }
   };
 
+  const handlePublishPeriod = async (id: string) => {
+    if (!window.confirm('¿Publicar la semana? Se recalcula, se congela una versión para revisión, se envía al portal de nómina para que cada trabajador vea sus tiempos y se generan los acuses para firma. Desde hoy corre el plazo de reclamaciones.')) return;
+    setIsClosing(true);
+    try {
+      const p = await publishPayrollPeriod(id);
+      setNotification({ text: `Semana publicada. Imprima los acuses. Cierre automático: ${fmtMx(p.cierre_programado)}.`, type: 'success' });
+      await loadPeriods();
+      await loadPeriodDetail(id);
+    } catch (err: any) {
+      const det = err?.data?.detail;
+      const text = typeof det === 'object' && det?.mensaje ? `${det.mensaje} Revise el panel de pre-nómina.` : err.message || 'Error al publicar';
+      setNotification({ text, type: 'error' });
+    } finally {
+      setIsClosing(false);
+      setPanelKey(k => k + 1);
+    }
+  };
+
+  const handleRepublish = async (id: string) => {
+    if (!window.confirm('¿Publicar la versión corregida? Se recalcula la semana con las correcciones aprobadas y se envía a nómina reemplazando la versión anterior. El plazo de reclamaciones no cambia.')) return;
+    setIsClosing(true);
+    try {
+      const p = await publishPayrollPeriod(id);
+      setNotification({ text: `Versión corregida v${p.version} publicada.`, type: 'success' });
+      await loadPeriods();
+      await loadPeriodDetail(id);
+    } catch (err: any) {
+      const det = err?.data?.detail;
+      setNotification({ text: typeof det === 'object' && det?.mensaje ? det.mensaje : err.message, type: 'error' });
+    } finally {
+      setIsClosing(false);
+      setPanelKey(k => k + 1);
+    }
+  };
+
+  const handleExtend = async (p: PayrollPeriod) => {
+    const actual = p.reclamaciones_hasta ? new Date(new Date(p.reclamaciones_hasta).getTime() - 60000) : new Date();
+    const sugerido = new Date(actual.getTime() + 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Mexico_City' });
+    const hasta = window.prompt('Último día para reclamar (AAAA-MM-DD). Solo un administrador puede extender el plazo:', sugerido);
+    if (!hasta) return;
+    const motivo = window.prompt('Motivo de la extensión (mín. 10 caracteres):');
+    if (!motivo || motivo.trim().length < 10) {
+      setNotification({ text: 'El motivo debe tener al menos 10 caracteres.', type: 'error' });
+      return;
+    }
+    try {
+      const r = await extendClaimWindow(p.id, hasta, motivo.trim());
+      setNotification({ text: `Plazo extendido. Cierre automático: ${fmtMx(r.cierre_programado)}.`, type: 'success' });
+      await loadPeriods();
+    } catch (err: any) {
+      setNotification({ text: typeof err?.data?.detail === 'string' ? err.data.detail : err.message, type: 'error' });
+    }
+  };
+
   const handleClosePeriod = async (id: string) => {
-    if (!window.confirm('¿Cerrar la semana? Se recalcula, se congela una versión inmutable, se sella y se envía al sistema de nómina.')) return;
+    if (!window.confirm('¿Cerrar la semana ahora? Se envía el cierre a nómina (y antes la versión final si hubo correcciones sin publicar). Normalmente el sistema la cierra solo.')) return;
     setIsClosing(true);
     try {
       await closePayrollPeriod(id);
-      setNotification({ text: 'Periodo cerrado: versión congelada, sellada y en envío a nómina.', type: 'success' });
+      setNotification({ text: 'Semana cerrada: se envía el cierre a nómina, que ya puede tomarla.', type: 'success' });
       await loadPeriods();
       await loadPeriodDetail(id);
     } catch (err: any) {
@@ -409,7 +470,7 @@ export const PayrollPeriodsManager: React.FC = () => {
                 >
                   {visiblePeriods.map(p => (
                     <option key={p.id} value={p.id} className="bg-card text-foreground">
-                      {p.nombre} ({p.fecha_inicio} al {p.fecha_fin}) • {p.status !== 'abierto' ? '🔒 CERRADO' : '🟢 ABIERTO'}
+                      {p.nombre} ({p.fecha_inicio} al {p.fecha_fin}) • {p.status === 'publicado' ? '📝 PUBLICADA' : p.status !== 'abierto' ? '🔒 CERRADO' : '🟢 ABIERTO'}
                     </option>
                   ))}
                 </select>
@@ -452,7 +513,12 @@ export const PayrollPeriodsManager: React.FC = () => {
                   <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-muted/80 text-muted-foreground border border-border/60">
                     {selectedPeriod.tipo}
                   </span>
-                  {selectedPeriod.status !== 'abierto' ? (
+                  {selectedPeriod.status === 'publicado' ? (
+                    <Badge variant="outline" className="text-xs flex items-center gap-1 bg-amber-500/15 text-amber-300 border-amber-500/30">
+                      <Send className="h-3 w-3" />
+                      Publicada para revisión y firma · v{selectedPeriod.version ?? 1}
+                    </Badge>
+                  ) : selectedPeriod.status !== 'abierto' ? (
                     <Badge variant="outline" className={`text-xs flex items-center gap-1 ${selectedPeriod.status === 'enviado' ? 'bg-sky-500/15 text-sky-300 border-sky-500/30' : 'bg-slate-500/15 text-slate-300 border-slate-500/30'}`}>
                       <Lock className="h-3 w-3" />
                       {selectedPeriod.status === 'enviado' ? 'Enviado a nómina' : 'Cerrado'} · v{selectedPeriod.version ?? 1}
@@ -475,6 +541,12 @@ export const PayrollPeriodsManager: React.FC = () => {
                     </span>
                   )}
                   {selectedPeriod.notas && <span className="italic">• {selectedPeriod.notas}</span>}
+                  {selectedPeriod.status === 'publicado' && (
+                    <span className="text-amber-300">
+                      • Reclamaciones hasta {fmtMx(selectedPeriod.reclamaciones_hasta && new Date(new Date(selectedPeriod.reclamaciones_hasta).getTime() - 60000).toISOString())}
+                      {' '}• Cierre automático {fmtMx(selectedPeriod.cierre_programado)}
+                    </span>
+                  )}
                   {selectedPeriod.motivo_reapertura && (
                     <span className="text-amber-400">• Reabierto por {selectedPeriod.reabierto_por}: “{selectedPeriod.motivo_reapertura}”</span>
                   )}
@@ -486,13 +558,55 @@ export const PayrollPeriodsManager: React.FC = () => {
                 {selectedPeriod.status === 'abierto' ? (
                   <Button
                     size="sm"
-                    onClick={() => handleClosePeriod(selectedPeriod.id)}
+                    onClick={() => handlePublishPeriod(selectedPeriod.id)}
                     disabled={isClosing}
                     className="h-8 text-xs bg-slate-800 hover:bg-slate-700 text-white font-medium flex items-center gap-1.5 border border-slate-700"
                   >
-                    <Lock className="h-3.5 w-3.5 text-amber-400" />
-                    <span>{isClosing ? 'Recalculando y cerrando…' : 'Cerrar semana y enviar a nómina'}</span>
+                    <Send className="h-3.5 w-3.5 text-amber-400" />
+                    <span>{isClosing ? 'Recalculando y publicando…' : 'Publicar semana (revisión y firma)'}</span>
                   </Button>
+                ) : selectedPeriod.status === 'publicado' ? (
+                  <>
+                    <Button
+                      size="sm"
+                      onClick={() => handleClosePeriod(selectedPeriod.id)}
+                      disabled={isClosing || (!!selectedPeriod.reclamaciones_hasta && new Date(selectedPeriod.reclamaciones_hasta) > new Date())}
+                      title="Se habilita al terminar el plazo de reclamaciones; el sistema la cierra solo."
+                      className="h-8 text-xs bg-slate-800 hover:bg-slate-700 text-white font-medium flex items-center gap-1.5 border border-slate-700"
+                    >
+                      <Lock className="h-3.5 w-3.5 text-amber-400" />
+                      <span>{isClosing ? 'Cerrando…' : 'Cerrar ahora y enviar a nómina'}</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleRepublish(selectedPeriod.id)}
+                      disabled={isClosing}
+                      title="Envía la semana con las correcciones aprobadas; reemplaza a la versión publicada."
+                      className="h-8 text-xs font-medium flex items-center gap-1.5"
+                    >
+                      <Send className="h-3.5 w-3.5" />
+                      <span>Publicar versión corregida</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleExtend(selectedPeriod)}
+                      className="h-8 text-xs font-medium flex items-center gap-1.5"
+                    >
+                      <Calendar className="h-3.5 w-3.5" />
+                      <span>Extender plazo</span>
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleReopenPeriod(selectedPeriod.id)}
+                      className="h-8 text-xs font-medium flex items-center gap-1.5 border-amber-500/40 text-amber-400 hover:bg-amber-500/10"
+                    >
+                      <Unlock className="h-3.5 w-3.5" />
+                      <span>Reabrir</span>
+                    </Button>
+                  </>
                 ) : (
                   <Button
                     variant="outline"
@@ -519,7 +633,19 @@ export const PayrollPeriodsManager: React.FC = () => {
               </div>
             </div>
 
-            <PrenominaPanel periodId={selectedPeriod.id} status={selectedPeriod.status} refreshKey={`${panelKey}-${selectedPeriod.version}`} onNotify={notify} />
+            {selectedPeriod.status === 'publicado' && selectedPeriod.cierre_bloqueo && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/5 p-3 text-xs text-rose-300">
+                <strong>El cierre automático está detenido:</strong> {selectedPeriod.cierre_bloqueo} Se reintenta cada 15 minutos.
+              </div>
+            )}
+
+            <PrenominaPanel
+              periodId={selectedPeriod.id} status={selectedPeriod.status}
+              fechaInicio={selectedPeriod.fecha_inicio} fechaFin={selectedPeriod.fecha_fin}
+              reclamacionesHasta={selectedPeriod.reclamaciones_hasta}
+              refreshKey={`${panelKey}-${selectedPeriod.version}`} onNotify={notify}
+              onChanged={() => loadPeriods()}
+            />
 
           </div>
 

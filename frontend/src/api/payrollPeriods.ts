@@ -18,6 +18,17 @@ export async function getPayrollPeriodDetail(periodId: string): Promise<PayrollP
   return await apiClient<PayrollPeriodDetail>(`/payroll-periods/${periodId}`);
 }
 
+/** Publica la semana: versión para revisión y firma del trabajador; abre el plazo de reclamaciones. */
+export async function publishPayrollPeriod(periodId: string): Promise<PayrollPeriod> {
+  return await apiClient<PayrollPeriod>(`/payroll-periods/${periodId}/publicar`, { method: 'PUT' });
+}
+
+/** Extiende el plazo de reclamaciones (solo administrador). `hasta` = último día para reclamar. */
+export async function extendClaimWindow(periodId: string, hasta: string, motivo: string): Promise<PayrollPeriod> {
+  return await apiClient<PayrollPeriod>(`/payroll-periods/${periodId}/plazo`, { method: 'PUT', body: JSON.stringify({ hasta, motivo }) });
+}
+
+/** Cierre definitivo (normalmente automático al vencer el plazo de reclamaciones). */
 export async function closePayrollPeriod(periodId: string): Promise<PayrollPeriod> {
   return await apiClient<PayrollPeriod>(`/payroll-periods/${periodId}/close`, {
     method: 'PUT',

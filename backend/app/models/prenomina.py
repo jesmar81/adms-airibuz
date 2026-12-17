@@ -1,8 +1,8 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -54,7 +54,7 @@ class WebhookEndpoint(Base):
     url: Mapped[str] = mapped_column(Text, nullable=False)
     secret_enc: Mapped[str] = mapped_column(Text, nullable=False)
     headers_enc: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    eventos: Mapped[list] = mapped_column(JSONB, nullable=False, default=lambda: ["prenomina.tiempos", "prenomina.incidencias"])
+    eventos: Mapped[list] = mapped_column(JSONB, nullable=False, default=lambda: ["prenomina.tiempos", "prenomina.incidencias", "prenomina.cierre", "correccion.resuelta"])
     activo: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now, nullable=False)
@@ -79,6 +79,9 @@ class WebhookDelivery(Base):
     next_attempt_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     delivered_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    body: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # cuerpo congelado (prenomina.cierre)
+    correction_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("correction_requests.id", ondelete="RESTRICT"), nullable=True)
 
     __table_args__ = (UniqueConstraint("endpoint_id", "idempotency_key", name="uq_webhook_delivery"),)
 
@@ -102,3 +105,34 @@ class PayrollAcknowledgment(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
     __table_args__ = (UniqueConstraint("period_id", "version", "pin", name="uq_payroll_ack"),)
+
+
+class CorrectionRequest(Base):
+    """Reclamación del trabajador sobre su semana publicada (portal de Frappe, en persona o en el acuse).
+    No se borra; una vez resuelta no cambia (trigger fn_correction_guard). Queda en la bitácora."""
+    __tablename__ = "correction_requests"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    folio: Mapped[str] = mapped_column(String(40), nullable=False, unique=True)
+    solicitud_id: Mapped[Optional[str]] = mapped_column(String(80), nullable=True, unique=True)
+    origen: Mapped[str] = mapped_column(String(20), nullable=False)  # frappe | presencial | acuse
+    period_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("payroll_periods.id", ondelete="RESTRICT"), nullable=False, index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    pin: Mapped[str] = mapped_column(String(30), nullable=False)
+    fecha: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    tipo: Mapped[str] = mapped_column(String(30), nullable=False)
+    hora_propuesta: Mapped[Optional[str]] = mapped_column(String(5), nullable=True)
+    sentido_propuesto: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    motivo: Mapped[str] = mapped_column(Text, nullable=False)
+    solicitado_por: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    solicitado_en: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    referencia: Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    body_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    estatus: Mapped[str] = mapped_column(String(20), default="pendiente", nullable=False)
+    resuelto_por: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    resuelto_en: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    comentario: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    resolucion: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    resolucion_sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    capturado_por: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)

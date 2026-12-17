@@ -3,8 +3,12 @@ import { apiClient, apiDownloadBlob, triggerFileDownload } from './client';
 export interface Pendiente { codigo: string; pin?: string | null; fecha?: string | null; mensaje: string; biometric_user_id?: string }
 
 export interface PeriodValidation {
+  puede_publicar: boolean;
   puede_cerrar: boolean;
   estatus: string;
+  flujo_activo: boolean;
+  registro_inicio: string;
+  reclamaciones_pendientes: number;
   pendientes: Pendiente[];
   avisos?: Pendiente[];
   alertas_legales: { pin: string; fecha: string; alerta: string }[];
@@ -90,3 +94,33 @@ export interface CompanyData {
 export const getCompany = () => apiClient<CompanyData>('/settings/empresa');
 export const putCompany = (data: CompanyData) =>
   apiClient<CompanyData>('/settings/empresa', { method: 'PUT', body: JSON.stringify(data) });
+
+// ------------------------------------------------------------------ flujo semanal y reclamaciones
+export interface Flujo {
+  activo: boolean; activado_por?: string | null; activado_at?: string | null; registro_inicio: string;
+  puede_activar: boolean; dias_reclamacion: number; hora_cierre: string; tiene_secreto_correcciones: boolean;
+}
+export const getFlujo = () => apiClient<Flujo>('/prenomina/flujo');
+export const putFlujo = (p: Partial<Pick<Flujo, 'activo' | 'dias_reclamacion' | 'hora_cierre'>>) =>
+  apiClient<Flujo>('/prenomina/flujo', { method: 'PUT', body: JSON.stringify(p) });
+export const putCorreccionesSecret = (secreto: string) =>
+  apiClient<{ ok: boolean }>('/prenomina/flujo/secreto-correcciones', { method: 'PUT', body: JSON.stringify({ secreto }) });
+
+export type CorreccionEstatus = 'pendiente' | 'aprobada' | 'rechazada';
+export interface Correccion {
+  id: string; folio: string; origen: 'frappe' | 'presencial' | 'acuse'; pin: string; nombre?: string | null;
+  fecha?: string | null; tipo: string; hora_propuesta?: string | null; sentido_propuesto?: string | null; motivo: string;
+  solicitado_por?: string | null; solicitado_en: string; version: number; estatus: CorreccionEstatus;
+  resuelto_por?: string | null; resuelto_en?: string | null; comentario?: string | null; capturado_por?: string | null;
+}
+export const ORIGEN_LABEL: Record<Correccion['origen'], string> = {
+  frappe: 'Portal de nómina', presencial: 'En persona', acuse: 'Anotada en el acuse',
+};
+export const TIPO_RECLAMACION: Record<string, string> = {
+  checada_faltante: 'Checada faltante', checada_incorrecta: 'Checada incorrecta', incidencia: 'Incidencia', otro: 'Otro',
+};
+export const listCorrecciones = (periodId: string) => apiClient<Correccion[]>(`/payroll-periods/${periodId}/correcciones`);
+export const createCorreccion = (periodId: string, p: { pin: string; motivo: string; tipo?: string; fecha?: string | null; hora_propuesta?: string | null }) =>
+  apiClient<Correccion>(`/payroll-periods/${periodId}/correcciones`, { method: 'POST', body: JSON.stringify(p) });
+export const resolveCorreccion = (id: string, estatus: 'aprobada' | 'rechazada', comentario: string) =>
+  apiClient<Correccion>(`/correcciones/${id}/resolver`, { method: 'PUT', body: JSON.stringify({ estatus, comentario }) });

@@ -427,7 +427,7 @@ export interface AttendanceManualUpdate {
 // ==========================================
 
 export type PayrollPeriodType = 'semanal';
-export type PayrollPeriodStatus = 'abierto' | 'cerrado' | 'enviado';
+export type PayrollPeriodStatus = 'abierto' | 'publicado' | 'cerrado' | 'enviado';
 
 export interface PayrollPeriod {
   id: string;
@@ -444,6 +444,11 @@ export interface PayrollPeriod {
   reabierto_por?: string | null;
   reabierto_at?: string | null;
   enviado_at?: string | null;
+  publicado_por?: string | null;
+  publicado_at?: string | null;
+  reclamaciones_hasta?: string | null;
+  cierre_programado?: string | null;
+  cierre_bloqueo?: string | null;
   created_at?: string;
   updated_at?: string;
 }

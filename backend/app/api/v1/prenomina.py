@@ -5,7 +5,7 @@ sistema de nómina (Frappe), catálogo de conceptos y acuses impresos del trabaj
 import json
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Dict, List, Optional
 
 import httpx
@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_permission
+from app.core.hoy import hoy_mx
 from app.models.payroll_period import PayrollPeriod
 from app.models.prenomina import (
     PayrollAcknowledgment,
@@ -28,7 +29,8 @@ from app.models.user import BiometricUser
 from app.schemas.auth import UserProfile
 from app.services.acknowledgments import ACK_STATUSES, acks_for, build_acuses_pdf
 from app.services.app_settings import get_setting, set_setting
-from app.services.prenomina import ALL_EVENTS, blocking_issues, canonical_json, event_bodies, period_warnings
+from app.services.prenomina import (ALL_EVENTS, DATA_EVENTS, PERIOD_EVENTS,
+                                    blocking_issues, canonical_json, event_bodies, period_warnings)
 from app.services.webhooks import create_deliveries, encrypt_secret, sign
 from app.workers import dispatch
 
@@ -40,6 +42,13 @@ async def _period(db: AsyncSession, period_id: uuid.UUID) -> PayrollPeriod:
     if not p:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Periodo no encontrado.")
     return p
+
+
+async def _ack_version(db: AsyncSession, period: PayrollPeriod) -> Optional[int]:
+    """Versión con acuses: la publicada (la final, al cerrar, no genera acuses nuevos)."""
+    from sqlalchemy import func
+    return (await db.execute(select(func.max(PayrollAcknowledgment.version)).where(
+        PayrollAcknowledgment.period_id == period.id))).scalar_one()
 
 
 async def _snapshot(db: AsyncSession, period: PayrollPeriod, version: Optional[int]) -> PayrollPeriodSnapshot:
@@ -66,8 +75,17 @@ async def period_validation(
     rows = (await db.execute(select(AttendanceSummary.employee_pin, AttendanceSummary.fecha, AttendanceSummary.alertas_legales).where(
         AttendanceSummary.fecha >= period.fecha_inicio, AttendanceSummary.fecha <= period.fecha_fin))).all()
     alertas = [{"pin": p, "fecha": f.isoformat(), "alerta": a} for p, f, al in rows for a in (al or [])]
-    return {"puede_cerrar": not issues and period.status == "abierto", "estatus": period.status,
-            "pendientes": issues, "avisos": await period_warnings(db, period), "alertas_legales": alertas}
+    from app.services.payroll_workflow import get_flujo, reclamaciones_pendientes
+    flujo = await get_flujo(db)
+    ahora = datetime.now(timezone.utc)
+    reclamaciones = await reclamaciones_pendientes(db, period.id)
+    puede_publicar = (flujo["activo"] and not issues and period.status == "abierto"
+                      and period.fecha_inicio >= date.fromisoformat(flujo["registro_inicio"]) and hoy_mx() > period.fecha_fin)
+    puede_cerrar = (flujo["activo"] and not issues and not reclamaciones and period.status == "publicado"
+                    and (period.reclamaciones_hasta is None or ahora >= period.reclamaciones_hasta))
+    return {"puede_publicar": puede_publicar, "puede_cerrar": puede_cerrar, "estatus": period.status,
+            "flujo_activo": flujo["activo"], "registro_inicio": flujo["registro_inicio"],
+            "reclamaciones_pendientes": reclamaciones, "pendientes": issues, "avisos": await period_warnings(db, period), "alertas_legales": alertas}
 
 
 @router.get("/payroll-periods/{period_id}/versiones")
@@ -103,8 +121,8 @@ async def get_event_body(
     _: UserProfile = Depends(require_permission("payroll", "export")),
 ):
     """Mismo JSON que se envía por webhook (útil para que el sistema de nómina lo consulte por API)."""
-    if evento not in ALL_EVENTS:
-        raise HTTPException(status_code=400, detail=f"Evento inválido. Use uno de: {', '.join(ALL_EVENTS)}")
+    if evento not in PERIOD_EVENTS:
+        raise HTTPException(status_code=400, detail=f"Evento inválido. Use uno de: {', '.join(PERIOD_EVENTS)}")
     snap = await _snapshot(db, await _period(db, period_id), version)
     prev = snap.version - 1 if snap.version > 1 else None
     body = canonical_json(event_bodies(json.loads(snap.payload), snap.payload_hash, prev)[evento])
@@ -138,10 +156,13 @@ async def send_period(
 ):
     """(Re)envía la versión vigente: crea entregas para destinos nuevos y reencola las fallidas."""
     period = await _period(db, period_id)
-    if period.status not in ("cerrado", "enviado"):
-        raise HTTPException(status_code=409, detail="Solo se envían periodos cerrados.")
+    if period.status == "abierto":
+        raise HTTPException(status_code=409, detail="Solo se envían semanas publicadas o cerradas.")
     snap = await _snapshot(db, period, None)
-    created = await create_deliveries(db, period, snap)
+    created = await create_deliveries(db, period, snap, DATA_EVENTS)
+    if period.status in ("cerrado", "enviado") and period.cerrado_at:
+        from app.services.webhooks import create_cierre_deliveries
+        created += await create_cierre_deliveries(db, period, snap, period.cerrado_at)
     failed = (await db.execute(select(WebhookDelivery).where(
         WebhookDelivery.period_id == period.id, WebhookDelivery.version == snap.version,
         WebhookDelivery.status.in_(("error", "reintentando", "pendiente"))))).scalars().all()
@@ -176,7 +197,7 @@ async def list_acks(
     _: UserProfile = Depends(require_permission("payroll", "read")),
 ):
     period = await _period(db, period_id)
-    snap = await _snapshot(db, period, version)
+    snap = await _snapshot(db, period, version or await _ack_version(db, period))
     payload = json.loads(snap.payload)
     names = {e["pin"]: e.get("nombre") for e in payload["empleados"]}
     acks = await acks_for(db, period.id, snap.version)
@@ -187,7 +208,7 @@ async def list_acks(
     resumen: Dict[str, int] = {s: 0 for s in ACK_STATUSES}
     for i in items:
         resumen[i["estatus"]] += 1
-    return {"version": snap.version, "vigente": snap.version == period.version, "resumen": resumen, "acuses": items}
+    return {"version": snap.version, "vigente": snap.version == await _ack_version(db, period), "resumen": resumen, "acuses": items}
 
 
 @router.get("/payroll-periods/{period_id}/acuses.pdf")
@@ -199,7 +220,7 @@ async def acks_pdf(
     _: UserProfile = Depends(require_permission("payroll", "export")),
 ):
     period = await _period(db, period_id)
-    snap = await _snapshot(db, period, version)
+    snap = await _snapshot(db, period, version or await _ack_version(db, period))
     if (period.fecha_fin - period.fecha_inicio).days != 6:
         raise HTTPException(status_code=400, detail="El acuse para firma es de una sola semana; este periodo no es semanal.")
     acks = await acks_for(db, period.id, snap.version)
@@ -222,10 +243,11 @@ async def capture_ack(
 ):
     """Registra el resultado del acuse impreso (conforme, con observaciones o negativa a firmar)."""
     period = await _period(db, period_id)
-    if not period.version:
-        raise HTTPException(status_code=409, detail="El periodo no tiene versión cerrada.")
+    ack_version = await _ack_version(db, period)
+    if not ack_version:
+        raise HTTPException(status_code=409, detail="La semana no se ha publicado.")
     ack = (await db.execute(select(PayrollAcknowledgment).where(
-        PayrollAcknowledgment.period_id == period.id, PayrollAcknowledgment.version == period.version,
+        PayrollAcknowledgment.period_id == period.id, PayrollAcknowledgment.version == ack_version,
         PayrollAcknowledgment.pin == pin))).scalar_one_or_none()
     if not ack:
         raise HTTPException(status_code=404, detail="No hay acuse para ese trabajador en la versión vigente.")
@@ -235,8 +257,28 @@ async def capture_ack(
     ack.observaciones = (payload.observaciones or "").strip() or None
     ack.capturado_por = current_user.full_name or current_user.username
     ack.capturado_at = datetime.now(timezone.utc)
+    reclamacion = None
+    # Firmar "con observaciones" es reclamar: queda como reclamación que RRHH debe resolver antes del cierre.
+    if ack.status == "firmado_con_observaciones" and period.status == "publicado":
+        from app.models.prenomina import CorrectionRequest
+        from app.services import corrections as corr_svc
+        ya = (await db.execute(select(CorrectionRequest.folio).where(
+            CorrectionRequest.period_id == period.id, CorrectionRequest.origen == "acuse",
+            CorrectionRequest.pin == pin, CorrectionRequest.version == ack_version))).scalars().first()
+        if not ya:
+            worker = (await db.execute(select(BiometricUser).where(BiometricUser.pin == pin))).scalars().first()
+            try:
+                c = await corr_svc.create(
+                    db, period, origen="acuse", pin=pin, tipo="otro", motivo=ack.observaciones,
+                    solicitado_por=worker.nombre_completo if worker else None, referencia={"folio_acuse": ack.folio},
+                    capturado_por=ack.capturado_por)
+                reclamacion = c.folio
+            except corr_svc.CorrectionError:
+                pass  # fuera de plazo: el acuse queda con sus observaciones
+        else:
+            reclamacion = ya
     await db.commit()
-    return {"pin": pin, "folio": ack.folio, "estatus": ack.status}
+    return {"pin": pin, "folio": ack.folio, "estatus": ack.status, "reclamacion": reclamacion}
 
 
 # ------------------------------------------------------------------ destinos webhook

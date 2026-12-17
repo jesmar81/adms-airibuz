@@ -272,14 +272,26 @@ def _employee_story(payload: dict, payload_hash: str, emp: dict, ack: Optional[P
             "acordado con la empresa. Marque una opción:", normal),
         Paragraph("[&nbsp;&nbsp;] Conforme &nbsp;&nbsp;&nbsp; [&nbsp;&nbsp;] Con observaciones:"
                   " ____________________________________________________________", normal),
+        *([Paragraph(
+            "Si no está de acuerdo puede reclamar, en persona ante Recursos Humanos o desde el portal de nómina, "
+            f"hasta el <b>{_fmt_plazo(payload['periodo'].get('reclamaciones_hasta'))}</b>. Después de esa fecha la "
+            "semana se cierra y se envía a nómina.", small)] if payload["periodo"].get("reclamaciones_hasta") else []),
         Spacer(1, 2),
         firma,
         Spacer(1, 3),
         Paragraph(
             f"<b>Folio:</b> {folio} &nbsp; <b>Huella del acuse (SHA-256):</b> {doc_hash}<br/>"
-            f"<b>Huella de la versión enviada a nómina:</b> {payload_hash}", small),
+            f"<b>Huella de la versión publicada:</b> {payload_hash}", small),
     ]))
     return story
+
+
+def _fmt_plazo(iso: Optional[str]) -> str:
+    """'2027-01-13T00:00:00-06:00' → 'martes 12/01/2027 a las 23:59' (fin del último día del plazo)."""
+    from datetime import datetime as _dt, timedelta as _td
+    dias = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+    d = _dt.fromisoformat(iso) - _td(minutes=1)
+    return f"{dias[d.weekday()]} {d:%d/%m/%Y} a las {d:%H:%M}"
 
 
 def build_acuses_pdf(snapshot: PayrollPeriodSnapshot, pins: Optional[List[str]],
