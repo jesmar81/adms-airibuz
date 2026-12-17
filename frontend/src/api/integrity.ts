@@ -38,7 +38,20 @@ export async function downloadSealToken(id: string) {
   triggerFileDownload(blob, `sello_${id.slice(0, 8)}.tsr`);
 }
 
-export async function downloadRegistry(desde: string, hasta: string, pin?: string, formato: 'csv' | 'json' = 'csv') {
+export interface ExportCheck {
+  encontrado: boolean;
+  exportaciones: { id: string; desde: string; hasta: string; pin: string | null; formato: string; coincide: 'documento' | 'datos';
+    generado_por: string; generado_en: string; bitacora_seq: number | null; bitacora_hash: string | null }[];
+}
+export const verifyExport = (sha256: string) =>
+  apiClient<ExportCheck>(`/integridad/registro/verificar?sha256=${encodeURIComponent(sha256)}`);
+
+export async function sha256File(file: File): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function downloadRegistry(desde: string, hasta: string, pin?: string, formato: 'csv' | 'json' | 'pdf' = 'pdf') {
   const q = new URLSearchParams({ desde, hasta, formato });
   if (pin) q.set('pin', pin);
   const blob = await apiDownloadBlob(`/integridad/registro?${q.toString()}`);

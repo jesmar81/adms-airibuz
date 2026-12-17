@@ -9,11 +9,11 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { useAuth } from '@/context/AuthContext';
 import {
-  downloadRegistry, downloadSealToken, getIntegrityStatus, listSeals, sealNow, verifyIntegrity,
+  downloadRegistry, downloadSealToken, getIntegrityStatus, listSeals, sealNow, verifyIntegrity, verifyExport, sha256File, type ExportCheck,
   type IntegrityStatus, type Seal, type VerifyResult,
 } from '@/api/integrity';
 import {
-  createWebhook, getCompany, listConcepts, listWebhooks, putCompany, testWebhook, updateConcept, updateWebhook,
+  createWebhook, getCompany, type CompanyData, listConcepts, listWebhooks, putCompany, testWebhook, updateConcept, updateWebhook,
   type Concept, type WebhookEndpoint,
 } from '@/api/prenomina';
 import { DIAS, getWeekStart, putWeekStart } from '@/api/labor';
@@ -102,16 +102,19 @@ const IntegrityTab: React.FC = () => {
       <div className={card}>
         <div className="flex items-center gap-2 text-sm font-semibold"><FileClock className="h-4 w-4 text-primary" /> Registro de jornada para inspección (STPS)</div>
         <p className="text-xs text-muted-foreground">
-          Exporta las checadas originales con su origen (reloj o manual autorizada), su evento en la bitácora y el sello de tiempo que
-          las ampara, más los ajustes autorizados.
+          Datos del patrón y del trabajador (CURP, puesto), jornada diaria (horas ordinarias y extra, comida, descansos, incidencias),
+          cada checada original con su evento en la bitácora y su sello de tiempo, y los ajustes autorizados. PDF, CSV y JSON llevan
+          los mismos datos y el mismo <span className="font-mono">datos_sha256</span>; cada exportación queda registrada en la bitácora.
         </p>
         <div className="flex flex-wrap items-end gap-2 text-xs">
           <label>Desde<br /><input type="date" className={input} value={desde} onChange={e => setDesde(e.target.value)} /></label>
           <label>Hasta<br /><input type="date" className={input} value={hasta} onChange={e => setHasta(e.target.value)} /></label>
           <label>PIN (opcional)<br /><input className={`${input} w-28`} value={pin} onChange={e => setPin(e.target.value)} /></label>
-          <Button size="sm" onClick={() => downloadRegistry(desde, hasta, pin || undefined, 'csv').catch(e => setMsg({ text: e.message, ok: false }))}><Download className="h-3.5 w-3.5 mr-1" /> CSV</Button>
+          <Button size="sm" onClick={() => downloadRegistry(desde, hasta, pin || undefined, 'pdf').catch(e => setMsg({ text: e.message, ok: false }))}><Download className="h-3.5 w-3.5 mr-1" /> PDF</Button>
+          <Button size="sm" variant="outline" onClick={() => downloadRegistry(desde, hasta, pin || undefined, 'csv').catch(e => setMsg({ text: e.message, ok: false }))}><Download className="h-3.5 w-3.5 mr-1" /> CSV</Button>
           <Button size="sm" variant="outline" onClick={() => downloadRegistry(desde, hasta, pin || undefined, 'json').catch(e => setMsg({ text: e.message, ok: false }))}><Download className="h-3.5 w-3.5 mr-1" /> JSON</Button>
         </div>
+        <VerifyDocument />
       </div>
 
       <div className={card}>
@@ -273,15 +276,52 @@ const IntegrationTab: React.FC = () => {
   );
 };
 
+/* Verificar si un documento entregado salió del sistema sin cambios */
+const VerifyDocument: React.FC = () => {
+  const [r, setR] = useState<ExportCheck | null>(null);
+  const [h, setH] = useState('');
+  const [err, setErr] = useState('');
+  const check = async (hash: string) => {
+    setErr(''); setR(null); setH(hash);
+    try { setR(await verifyExport(hash)); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <div className="border-t border-border/50 pt-2 space-y-1 text-xs">
+      <div className="font-semibold">Verificar un documento</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input type="file" accept=".pdf,.csv,.json" className="text-[11px]"
+          onChange={async e => { const f = e.target.files?.[0]; if (f) check(await sha256File(f)); }} />
+        <span className="text-muted-foreground">o pega el datos_sha256:</span>
+        <input className={`${input} w-96 font-mono text-[10px]`} placeholder="64 caracteres hexadecimales"
+          onKeyDown={e => { const v = (e.target as HTMLInputElement).value.trim(); if (e.key === 'Enter' && v.length === 64) check(v); }} />
+      </div>
+      {err && <div className="text-rose-400">{err}</div>}
+      {r && (r.encontrado ? (
+        <div className="rounded border border-emerald-500/30 bg-emerald-500/5 p-2 space-y-0.5">
+          <div className="font-semibold text-emerald-400 flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5" /> Documento auténtico: salió de este sistema sin cambios</div>
+          {r.exportaciones.map(x => (
+            <div key={x.id}>{x.formato.toUpperCase()} del {x.desde} al {x.hasta}{x.pin ? ` (PIN ${x.pin})` : ''} · generado por {x.generado_por} · {x.generado_en} · bitácora #{x.bitacora_seq}{x.coincide === 'datos' ? ' · coincide por datos' : ''}</div>
+          ))}
+        </div>
+      ) : (
+        <div className="rounded border border-rose-500/40 bg-rose-500/10 p-2 text-rose-300 flex items-center gap-1">
+          <AlertTriangle className="h-3.5 w-3.5" /> No coincide con ninguna exportación registrada: el documento fue modificado o no salió de este sistema. <span className="font-mono text-[10px]">{h.slice(0, 16)}…</span>
+        </div>
+      ))}
+    </div>
+  );
+};
+
 /* ------------------------------------------------------------------ Parámetros */
 const SettingsTab: React.FC = () => {
   const { can } = useAuth();
   const [dow, setDow] = useState(1);
-  const [empresa, setEmpresa] = useState('');
+  const [empresa, setEmpresa] = useState<CompanyData>({ empresa_nombre: '', empresa_rfc: '', empresa_registro_patronal: '', centro_trabajo: '', centro_domicilio: '' });
+  const setE = (k: keyof CompanyData) => (e: React.ChangeEvent<HTMLInputElement>) => setEmpresa(p => ({ ...p, [k]: e.target.value }));
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   useEffect(() => {
     getWeekStart().then(r => setDow(r.dia_inicio_semana)).catch(() => {});
-    getCompany().then(r => setEmpresa(r.empresa_nombre)).catch(() => {});
+    getCompany().then(setEmpresa).catch(() => {});
   }, []);
   return (
     <div className="space-y-4">
@@ -294,8 +334,15 @@ const SettingsTab: React.FC = () => {
             </select>
           </label>
           <Button size="sm" disabled={!can('security', 'update')} onClick={() => putWeekStart(dow).then(() => setMsg({ text: 'Inicio de semana guardado. Afecta tope semanal, horas extra y periodos nuevos.', ok: true })).catch(e => setMsg({ text: e.message, ok: false }))}>Guardar</Button>
-          <label className="ml-6">Razón social (aparece en los acuses)<br /><input className={`${input} w-80`} value={empresa} onChange={e => setEmpresa(e.target.value)} /></label>
-          <Button size="sm" disabled={!can('payroll', 'update')} onClick={() => putCompany(empresa).then(() => setMsg({ text: 'Razón social guardada.', ok: true })).catch(e => setMsg({ text: e.message, ok: false }))}>Guardar</Button>
+        </div>
+        <div className="text-xs font-semibold pt-2">Datos del patrón y centro de trabajo (obligatorios en el registro de jornada, STPS)</div>
+        <div className="flex flex-wrap items-end gap-3 text-xs">
+          <label>Nombre o razón social<br /><input className={`${input} w-72`} value={empresa.empresa_nombre} onChange={setE('empresa_nombre')} /></label>
+          <label>RFC<br /><input className={`${input} w-36 font-mono uppercase`} maxLength={13} value={empresa.empresa_rfc} onChange={setE('empresa_rfc')} /></label>
+          <label>Registro patronal IMSS<br /><input className={`${input} w-36 font-mono uppercase`} maxLength={13} value={empresa.empresa_registro_patronal} onChange={setE('empresa_registro_patronal')} /></label>
+          <label>Centro de trabajo<br /><input className={`${input} w-48`} value={empresa.centro_trabajo} onChange={setE('centro_trabajo')} /></label>
+          <label>Domicilio del centro<br /><input className={`${input} w-80`} value={empresa.centro_domicilio} onChange={setE('centro_domicilio')} /></label>
+          <Button size="sm" disabled={!can('payroll', 'update')} onClick={() => putCompany(empresa).then(r => { setEmpresa(r); setMsg({ text: 'Datos del patrón guardados (quedan en la bitácora).', ok: true }); }).catch(e => setMsg({ text: e.message, ok: false }))}>Guardar</Button>
         </div>
         <p className="text-[11px] text-muted-foreground">
           Las tolerancias de entrada se configuran por turno en <strong>Turnos &amp; Tolerancias</strong>. Regla: dentro de la tolerancia no hay

@@ -159,6 +159,7 @@ async def list_users(
             "apellido_materno": u.apellido_materno,
             "curp": u.curp,
             "rfc": u.rfc,
+            "puesto": u.puesto,
             "nss_imss": u.nss_imss,
             "fecha_nacimiento": u.fecha_nacimiento,
             "fecha_alta": u.fecha_alta,
@@ -231,6 +232,7 @@ async def create_user(
         apellido_materno=payload.apellido_materno,
         curp=payload.curp.strip().upper() if payload.curp else None,
         rfc=payload.rfc.strip().upper() if payload.rfc else None,
+        puesto=payload.puesto.strip() if payload.puesto else None,
         nss_imss=payload.nss_imss.strip() if payload.nss_imss else None,
         fecha_nacimiento=payload.fecha_nacimiento,
         fecha_alta=payload.fecha_alta,
@@ -298,6 +300,7 @@ async def create_user(
         "apellido_materno": u.apellido_materno,
         "curp": u.curp,
         "rfc": u.rfc,
+        "puesto": u.puesto,
         "nss_imss": u.nss_imss,
         "fecha_nacimiento": u.fecha_nacimiento,
         "fecha_alta": u.fecha_alta,
@@ -421,6 +424,7 @@ async def update_user(
         "apellido_materno": u.apellido_materno,
         "curp": u.curp,
         "rfc": u.rfc,
+        "puesto": u.puesto,
         "nss_imss": u.nss_imss,
         "fecha_nacimiento": u.fecha_nacimiento,
         "fecha_alta": u.fecha_alta,
@@ -609,6 +613,7 @@ async def get_user_import_template(
         "salario_diario",
         "salario_diario_cotizacion",
         "rfc",
+        "puesto",
         "curp",
         "nss_imss",
         "fecha_nacimiento",
@@ -631,6 +636,7 @@ async def get_user_import_template(
             "450.00",
             "472.50",
             "PELJ850315HA1",
+            "Operador",
             "PELJ850315HDFRPA01",
             "12345678901",
             "1985-03-15",
@@ -652,6 +658,7 @@ async def get_user_import_template(
             "520.00",
             "546.00",
             "GAHM900801HB2",
+            "Supervisora de línea",
             "GAHM900801MDFRRN02",
             "98765432109",
             "1990-08-01",
@@ -780,6 +787,8 @@ async def import_users(
                 existing_user.salario_diario_cotizacion = row.salario_diario_cotizacion
             if row.rfc:
                 existing_user.rfc = row.rfc.strip().upper()
+            if row.puesto:
+                existing_user.puesto = row.puesto.strip()
             if row.curp:
                 existing_user.curp = row.curp.strip().upper()
             if row.nss_imss:
@@ -859,6 +868,7 @@ async def import_users(
                 apellido_materno=row.apellido_materno.strip() if row.apellido_materno else None,
                 curp=row.curp.strip().upper() if row.curp else None,
                 rfc=row.rfc.strip().upper() if row.rfc else None,
+                puesto=row.puesto.strip() if row.puesto else None,
                 nss_imss=row.nss_imss.strip() if row.nss_imss else None,
                 fecha_nacimiento=f_nac,
                 fecha_alta=f_alta,

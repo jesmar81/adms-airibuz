@@ -2,13 +2,11 @@
 Registro electrónico de jornada (LFT art. 132 fr. XXXIV): estado y verificación de la bitácora de
 integridad, sellos de tiempo RFC 3161 y exportación del registro para la autoridad laboral.
 """
-import csv
-import io
+import hashlib
 import json
 import uuid
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date
 from typing import Optional
-import zoneinfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import text
@@ -16,10 +14,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_permission
 from app.schemas.auth import UserProfile
+from app.services import stps_registry
 from app.services.integrity import fmt_ts, verify_ledger, verify_seals
 
 router = APIRouter(prefix="/integridad", tags=["Registro electrónico de jornada — Integridad"])
-MX = zoneinfo.ZoneInfo("America/Mexico_City")
 
 
 @router.get("/estado")
@@ -97,85 +95,55 @@ async def export_registry(
     desde: date,
     hasta: date,
     pin: Optional[str] = None,
-    formato: str = Query("csv", pattern="^(csv|json)$"),
+    formato: str = Query("pdf", pattern="^(csv|json|pdf)$"),
     db: AsyncSession = Depends(get_db),
-    _: UserProfile = Depends(require_permission("attendance", "export")),
+    current_user: UserProfile = Depends(require_permission("attendance", "export")),
 ):
     """
-    Registro de jornada para entregar a la autoridad: cada checada ORIGINAL con su origen, su evento
-    en la bitácora (seq y hash) y los ajustes autorizados que la corrigen, más los sellos de tiempo
-    que amparan el rango.
+    Registro de jornada para entregar a la autoridad (PDF, CSV o JSON, con los mismos datos): patrón,
+    trabajador (CURP y puesto), jornada diaria, cada checada ORIGINAL con su evento en la bitácora y su
+    sello de tiempo, y los ajustes autorizados. Cada exportación queda en la bitácora con el SHA-256 del
+    documento entregado, para poder verificarlo después.
     """
     if hasta < desde or (hasta - desde).days > 400:
         raise HTTPException(status_code=400, detail="Rango inválido (máximo 400 días).")
-    ini = datetime.combine(desde, time.min, tzinfo=MX)
-    fin = datetime.combine(hasta + timedelta(days=1), time.min, tzinfo=MX)
-    params = {"ini": ini, "fin": fin, "pin": pin}
-    rows = (await db.execute(text(
-        "SELECT a.id::text AS id, a.pin, a.punch_time, a.status, a.verify_mode, a.is_manual, a.manual_reason, a.operator, "
-        "a.created_at, d.sn AS dispositivo, u.numero_trabajador, "
-        "coalesce(nullif(concat_ws(' ', u.nombres, u.apellido_paterno, u.apellido_materno), ''), u.name) AS nombre, "
-        "l.seq, l.entry_hash "
-        "FROM attendance_logs a "
-        "LEFT JOIN devices d ON d.id = a.device_id "
-        "LEFT JOIN LATERAL (SELECT * FROM biometric_users bu WHERE bu.pin = a.pin ORDER BY bu.is_active DESC LIMIT 1) u ON true "
-        "LEFT JOIN LATERAL (SELECT seq, entry_hash FROM integrity_ledger il WHERE il.entity_type = 'attendance_log' "
-        "                   AND il.entity_id = a.id ORDER BY seq LIMIT 1) l ON true "
-        "WHERE a.punch_time >= :ini AND a.punch_time < :fin AND (CAST(:pin AS text) IS NULL OR a.pin = :pin) "
-        "ORDER BY a.pin, a.punch_time"), params)).mappings().all()
-    adjs = (await db.execute(text(
-        "SELECT x.id::text AS id, x.attendance_log_id::text AS log_id, x.pin, x.tipo_ajuste, x.fecha_hora_ajuste, x.sentido, "
-        "x.motivo, x.status, x.fecha_aprobacion "
-        "FROM attendance_adjustments x WHERE x.status = 'aprobado' AND x.fecha_hora_ajuste >= :ini AND x.fecha_hora_ajuste < :fin "
-        "AND (CAST(:pin AS text) IS NULL OR x.pin = :pin) ORDER BY x.pin, x.fecha_hora_ajuste"), params)).mappings().all()
-    seals = (await db.execute(text(
-        "SELECT sealed_date, from_seq, to_seq, head_hash, tsa_url, tsa_gen_time, tsa_serial FROM integrity_seals "
-        "WHERE status = 'sellado' ORDER BY to_seq"))).mappings().all()
-
-    def seal_for(seq):
-        if seq is None:
-            return None
-        return next((s for s in seals if s["to_seq"] >= seq), None)
-
-    registros = []
-    for r in rows:
-        s = seal_for(r["seq"])
-        local = r["punch_time"].astimezone(MX)
-        registros.append({
-            "pin": r["pin"], "numero_trabajador": r["numero_trabajador"], "nombre": r["nombre"],
-            "fecha": local.date().isoformat(), "hora": local.strftime("%H:%M:%S"),
-            "sentido": r["status"], "origen": "manual" if r["is_manual"] else "dispositivo",
-            "dispositivo": r["dispositivo"], "motivo_manual": r["manual_reason"], "operador": r["operator"],
-            "recibido_en": fmt_ts(r["created_at"]), "checada_id": r["id"],
-            "bitacora_seq": r["seq"], "bitacora_hash": r["entry_hash"],
-            "sello_fecha_tsa": fmt_ts(s["tsa_gen_time"]) if s else None, "sello_tsa": s["tsa_url"] if s else None,
-        })
-    ajustes = [{
-        "pin": a["pin"], "tipo": a["tipo_ajuste"], "checada_original_id": a["log_id"],
-        "fecha_hora": a["fecha_hora_ajuste"].astimezone(MX).isoformat(), "sentido": a["sentido"],
-        "motivo": a["motivo"], "aprobado_en": fmt_ts(a["fecha_aprobacion"]), "ajuste_id": a["id"],
-    } for a in adjs]
-
+    quien = current_user.full_name or current_user.username
+    datos = await stps_registry.build_registry(db, desde, hasta, pin)
+    dh = stps_registry.datos_hash(datos)
     if formato == "json":
-        return {"desde": desde.isoformat(), "hasta": hasta.isoformat(), "checadas": registros, "ajustes_autorizados": ajustes,
-                "sellos": [{"fecha": s["sealed_date"].isoformat(), "desde_seq": s["from_seq"], "hasta_seq": s["to_seq"],
-                            "hash": s["head_hash"], "tsa": s["tsa_url"], "tsa_fecha": fmt_ts(s["tsa_gen_time"]),
-                            "tsa_serie": s["tsa_serial"]} for s in seals],
-                "generado_en": fmt_ts(datetime.now(timezone.utc))}
+        body, media = stps_registry.to_json(datos, dh, quien).encode("utf-8"), "application/json"
+    elif formato == "csv":
+        body, media = stps_registry.to_csv(datos, dh, quien).encode("utf-8"), "text/csv; charset=utf-8"
+    else:
+        body, media = stps_registry.to_pdf(datos, dh, quien), "application/pdf"
+    doc_hash = hashlib.sha256(body).hexdigest()
+    await db.execute(text(
+        "INSERT INTO registry_exports (desde, hasta, pin, formato, documento_sha256, datos_sha256, generado_por) "
+        "VALUES (:d, :h, :p, :f, :doc, :dat, :q)"),
+        {"d": desde, "h": hasta, "p": pin, "f": formato, "doc": doc_hash, "dat": dh, "q": quien})
+    await db.commit()
+    nombre = f"registro_jornada_{desde}_{hasta}{'_' + pin if pin else ''}.{formato}"
+    return Response(content=body, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="{nombre}"',
+        "X-Documento-SHA256": doc_hash, "X-Datos-SHA256": dh,
+        "Access-Control-Expose-Headers": "X-Documento-SHA256, X-Datos-SHA256, Content-Disposition",
+    })
 
-    buf = io.StringIO()
-    buf.write("﻿")
-    w = csv.writer(buf)
-    cols = list(registros[0].keys()) if registros else ["pin", "fecha", "hora"]
-    w.writerow(["REGISTRO ELECTRÓNICO DE JORNADA (LFT art. 132 fr. XXXIV)", f"{desde} a {hasta}"])
-    w.writerow(cols)
-    for r in registros:
-        w.writerow([r.get(c) for c in cols])
-    if ajustes:
-        w.writerow([])
-        w.writerow(["AJUSTES AUTORIZADOS (la checada original se conserva)"])
-        w.writerow(list(ajustes[0].keys()))
-        for a in ajustes:
-            w.writerow(list(a.values()))
-    return Response(content=buf.getvalue(), media_type="text/csv; charset=utf-8",
-                    headers={"Content-Disposition": f'attachment; filename="registro_jornada_{desde}_{hasta}.csv"'})
+
+@router.get("/registro/verificar")
+async def verify_export(sha256: str = Query(..., min_length=64, max_length=64, pattern="^[0-9a-fA-F]{64}$"),
+                        db: AsyncSession = Depends(get_db),
+                        _: UserProfile = Depends(require_permission("attendance", "read"))):
+    """¿Este documento (o estos datos) salió del sistema? Busca el SHA-256 en las exportaciones registradas."""
+    h = sha256.lower()
+    rows = (await db.execute(text(
+        "SELECT e.id::text AS id, e.desde, e.hasta, e.pin, e.formato, e.documento_sha256, e.datos_sha256, e.generado_por, "
+        "e.created_at, l.seq, l.entry_hash FROM registry_exports e "
+        "LEFT JOIN LATERAL (SELECT seq, entry_hash FROM integrity_ledger il WHERE il.entity_type = 'registry_exports' "
+        "                   AND il.entity_id = e.id ORDER BY seq LIMIT 1) l ON true "
+        "WHERE e.documento_sha256 = :h OR e.datos_sha256 = :h ORDER BY e.created_at"), {"h": h})).mappings().all()
+    return {"encontrado": bool(rows), "exportaciones": [{
+        "id": r["id"], "desde": r["desde"].isoformat(), "hasta": r["hasta"].isoformat(), "pin": r["pin"],
+        "formato": r["formato"], "coincide": "documento" if r["documento_sha256"] == h else "datos",
+        "generado_por": r["generado_por"], "generado_en": fmt_ts(r["created_at"]),
+        "bitacora_seq": r["seq"], "bitacora_hash": r["entry_hash"]} for r in rows]}

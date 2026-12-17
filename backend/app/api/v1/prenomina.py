@@ -3,6 +3,7 @@ Pre-nómina semanal: validación previa al cierre, versiones congeladas, entrega
 sistema de nómina (Frappe), catálogo de conceptos y acuses impresos del trabajador.
 """
 import json
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
@@ -23,6 +24,7 @@ from app.models.prenomina import (
     WebhookEndpoint,
 )
 from app.models.summary import AttendanceSummary
+from app.models.user import BiometricUser
 from app.schemas.auth import UserProfile
 from app.services.acknowledgments import ACK_STATUSES, acks_for, build_acuses_pdf
 from app.services.app_settings import get_setting, set_setting
@@ -198,9 +200,14 @@ async def acks_pdf(
 ):
     period = await _period(db, period_id)
     snap = await _snapshot(db, period, version)
+    if (period.fecha_fin - period.fecha_inicio).days != 6:
+        raise HTTPException(status_code=400, detail="El acuse para firma es de una sola semana; este periodo no es semanal.")
     acks = await acks_for(db, period.id, snap.version)
-    empresa = await get_setting(db, "empresa_nombre", "")
-    pdf = build_acuses_pdf(snap, pin, acks, empresa)
+    empresa = await get_company_data(db)
+    # Cierres anteriores no guardaban el puesto: se completa con el dato actual del trabajador.
+    extras = {u.pin: {"puesto": u.puesto, "curp": u.curp} for u in (await db.execute(
+        select(BiometricUser).where(BiometricUser.is_active.is_(True)))).scalars().all()}
+    pdf = build_acuses_pdf(snap, pin, acks, empresa, extras)
     name = f"acuses_{period.fecha_inicio.isoformat()}_v{snap.version}{'_' + pin[0] if pin and len(pin) == 1 else ''}.pdf"
     return Response(content=pdf, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -346,18 +353,53 @@ async def update_concept(codigo: str, payload: ConceptIn, db: AsyncSession = Dep
             "clave_externa": c.clave_externa, "activo": c.activo}
 
 
+EMPRESA_CAMPOS = ("empresa_nombre", "empresa_rfc", "empresa_registro_patronal", "centro_trabajo", "centro_domicilio")
+
+
 class CompanyIn(BaseModel):
-    empresa_nombre: str = Field(..., max_length=200)
+    """Datos del patrón y del centro de trabajo (Disposiciones STPS: datos mínimos del registro)."""
+    empresa_nombre: str = Field(..., min_length=1, max_length=200)          # nombre o razón social
+    empresa_rfc: Optional[str] = Field(None, max_length=13)
+    empresa_registro_patronal: Optional[str] = Field(None, max_length=11)
+    centro_trabajo: Optional[str] = Field(None, max_length=200)
+    centro_domicilio: Optional[str] = Field(None, max_length=300)
+
+    @field_validator("empresa_rfc")
+    @classmethod
+    def _rfc(cls, v):
+        if v is None or not v.strip():
+            return None
+        v = v.strip().upper()
+        if not re.fullmatch(r"[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}", v):
+            raise ValueError("RFC inválido: 12 caracteres (persona moral) o 13 (persona física).")
+        return v
+
+    @field_validator("empresa_registro_patronal")
+    @classmethod
+    def _rp(cls, v):
+        if v is None or not v.strip():
+            return None
+        v = v.strip().upper().replace("-", "").replace(" ", "")
+        if not re.fullmatch(r"[A-Z0-9]{11}", v):
+            raise ValueError("Registro patronal del IMSS inválido: 11 caracteres.")
+        return v
+
+
+async def get_company_data(db: AsyncSession) -> dict:
+    return {k: (await get_setting(db, k, "")) or "" for k in EMPRESA_CAMPOS}
 
 
 @router.get("/settings/empresa")
 async def get_company(db: AsyncSession = Depends(get_db), _: UserProfile = Depends(require_permission("payroll", "read"))):
-    return {"empresa_nombre": await get_setting(db, "empresa_nombre", "")}
+    return await get_company_data(db)
 
 
 @router.put("/settings/empresa")
 async def put_company(payload: CompanyIn, db: AsyncSession = Depends(get_db),
                       current_user: UserProfile = Depends(require_permission("payroll", "update"))):
-    await set_setting(db, "empresa_nombre", payload.empresa_nombre.strip(), current_user.username)
+    data = payload.model_dump()
+    for k in EMPRESA_CAMPOS:
+        v = data.get(k)
+        await set_setting(db, k, (v.strip() if isinstance(v, str) else v) or "", current_user.username)
     await db.commit()
-    return {"empresa_nombre": payload.empresa_nombre.strip()}
+    return await get_company_data(db)

@@ -25,6 +25,7 @@ class BiometricUserBase(BaseModel):
     # Fiscales y Seguridad Social
     curp: Optional[str] = None
     rfc: Optional[str] = None
+    puesto: Optional[str] = None
     nss_imss: Optional[str] = None
 
     # Fechas
@@ -67,6 +68,7 @@ class BiometricUserUpdate(BaseModel):
     apellido_materno: Optional[str] = None
     curp: Optional[str] = None
     rfc: Optional[str] = None
+    puesto: Optional[str] = None
     nss_imss: Optional[str] = None
     fecha_nacimiento: Optional[date] = None
     fecha_alta: Optional[date] = None
@@ -115,6 +117,7 @@ class UserImportRow(BaseModel):
     salario_diario_cotizacion: Optional[Decimal] = None
     curp: Optional[str] = None
     rfc: Optional[str] = None
+    puesto: Optional[str] = None
     nss_imss: Optional[str] = None
     fecha_nacimiento: Optional[str] = None
     card: Optional[str] = None
