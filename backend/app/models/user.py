@@ -37,6 +37,7 @@ class BiometricUser(Base, TimestampMixin):
     # Fiscales y Seguridad Social
     curp: Mapped[Optional[str]] = mapped_column(String(18), nullable=True, index=True)
     rfc: Mapped[Optional[str]] = mapped_column(String(13), nullable=True, index=True)
+    puesto: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)  # puesto o categoría (STPS)
     nss_imss: Mapped[Optional[str]] = mapped_column(String(11), nullable=True, index=True)
 
     # Fechas laborales y de cumpleaños

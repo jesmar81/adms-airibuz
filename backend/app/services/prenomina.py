@@ -232,6 +232,7 @@ async def build_period_payload(db: AsyncSession, period, version: int, week_star
             "rfc": u.rfc if u else None,
             "curp": u.curp if u else None,
             "nss": u.nss_imss if u else None,
+            "puesto": u.puesto if u else None,
             "dias": dias,
             "totales": {
                 "minutos_programados": sum(d["minutos_programados"] for d in dias),

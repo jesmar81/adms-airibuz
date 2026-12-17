@@ -83,6 +83,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
   const [pin, setPin] = useState('');
   const [deviceId, setDeviceId] = useState('');
   const [numeroTrabajador, setNumeroTrabajador] = useState('');
+  const [puesto, setPuesto] = useState('');
   const [nombres, setNombres] = useState('');
   const [apellidoPaterno, setApellidoPaterno] = useState('');
   const [apellidoMaterno, setApellidoMaterno] = useState('');
@@ -176,6 +177,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       setPin(user.pin || '');
       setDeviceId(user.device_id || devices[0]?.id || '');
       setNumeroTrabajador(user.numero_trabajador || '');
+      setPuesto(user.puesto || '');
       setNombres(curNom || user.name || '');
       setApellidoPaterno(curPat);
       setApellidoMaterno(curMat);
@@ -211,6 +213,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
       setPin('');
       setDeviceId(initialDeviceId || devices[0]?.id || '');
       setNumeroTrabajador('');
+      setPuesto('');
       setNombres('');
       setApellidoPaterno('');
       setApellidoMaterno('');
@@ -319,6 +322,7 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
         name: finalClockName,
         nombre_reloj: finalClockName,
         numero_trabajador: numeroTrabajador.trim() || undefined,
+        puesto: puesto.trim() || undefined,
         nombres: nombres.trim(),
         apellido_paterno: apellidoPaterno.trim() || undefined,
         apellido_materno: apellidoMaterno.trim() || undefined,
@@ -527,6 +531,20 @@ export const UserFormModal: React.FC<UserFormModalProps> = ({
                     className="font-mono text-sm"
                   />
                   <span className="text-[10px] text-muted-foreground">ID nómina interno.</span>
+                </div>
+
+                <div>
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1 block">
+                    Puesto o categoría
+                  </label>
+                  <Input
+                    placeholder="Ej. Operador de producción"
+                    value={puesto}
+                    onChange={e => setPuesto(e.target.value)}
+                    maxLength={100}
+                    className="text-sm"
+                  />
+                  <span className="text-[10px] text-muted-foreground">Obligatorio en el registro de jornada (STPS).</span>
                 </div>
 
                 <div>

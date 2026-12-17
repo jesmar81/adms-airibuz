@@ -70,21 +70,46 @@ def _time(iso: Optional[str]) -> str:
     return iso[11:16] if iso else "—"
 
 
+def _empresa_dict(empresa) -> dict:
+    """Acepta el nombre (versiones anteriores) o el diccionario completo de datos del patrón."""
+    if isinstance(empresa, dict):
+        return empresa
+    return {"empresa_nombre": empresa or ""}
+
+
 def _employee_story(payload: dict, payload_hash: str, emp: dict, ack: Optional[PayrollAcknowledgment],
-                    empresa: Optional[str], styles) -> List:
+                    empresa, styles, extra: Optional[dict] = None) -> List:
     p = payload["periodo"]
     small = ParagraphStyle("small", parent=styles["Normal"], fontSize=7.5, leading=9)
     normal = ParagraphStyle("n", parent=styles["Normal"], fontSize=8.5, leading=10.5)
     title = ParagraphStyle("t", parent=styles["Heading2"], fontSize=12, spaceAfter=2)
     story: List = []
     story.append(Paragraph("Registro electrónico de jornada — acuse semanal", title))
+    e = _empresa_dict(empresa)
+    x = extra or {}
+    linea = "________________"
     story.append(Paragraph(
-        f"<b>Empresa:</b> {empresa or '________________________________'} &nbsp;&nbsp; "
-        f"<b>Periodo:</b> {p['fecha_inicio']} al {p['fecha_fin']} &nbsp;&nbsp; <b>Versión:</b> {p['version']}", normal))
+        f"<b>Empresa:</b> {e.get('empresa_nombre') or linea * 2} &nbsp;&nbsp; <b>RFC:</b> {e.get('empresa_rfc') or linea} "
+        f"&nbsp;&nbsp; <b>Registro patronal IMSS:</b> {e.get('empresa_registro_patronal') or linea}", normal))
+    centro = e.get("centro_trabajo") or ""
+    if e.get("centro_domicilio"):
+        centro = f"{centro} — {e['centro_domicilio']}" if centro else e["centro_domicilio"]
     story.append(Paragraph(
-        f"<b>Trabajador:</b> {emp.get('nombre') or '—'} &nbsp;&nbsp; <b>No.:</b> {emp.get('numero_trabajador') or '—'} "
-        f"&nbsp;&nbsp; <b>PIN:</b> {emp['pin']} &nbsp;&nbsp; <b>RFC:</b> {emp.get('rfc') or '—'} &nbsp;&nbsp; <b>NSS:</b> {emp.get('nss') or '—'}",
-        normal))
+        f"<b>Centro de trabajo:</b> {centro or linea * 2} &nbsp;&nbsp; "
+        f"<b>Semana:</b> {p['fecha_inicio']} al {p['fecha_fin']} &nbsp;&nbsp; <b>Versión:</b> {p['version']}", normal))
+    story.append(Spacer(1, 3))
+    datos = Table([
+        [Paragraph(f"<b>Trabajador:</b> {emp.get('nombre') or '—'}", normal),
+         Paragraph(f"<b>No. de trabajador:</b> {emp.get('numero_trabajador') or '—'} &nbsp; <b>PIN:</b> {emp['pin']}", normal)],
+        [Paragraph(f"<b>CURP:</b> {emp.get('curp') or x.get('curp') or '—'}", normal),
+         Paragraph(f"<b>Puesto:</b> {emp.get('puesto') or x.get('puesto') or '—'}", normal)],
+        [Paragraph(f"<b>RFC:</b> {emp.get('rfc') or '—'}", normal),
+         Paragraph(f"<b>NSS:</b> {emp.get('nss') or '—'}", normal)],
+    ], colWidths=[104 * mm, 100 * mm])
+    datos.setStyle(TableStyle([("BOX", (0, 0), (-1, -1), 0.5, colors.HexColor("#9aa4b2")),
+                               ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f7f8fa")),
+                               ("TOPPADDING", (0, 0), (-1, -1), 1.5), ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5)]))
+    story.append(datos)
     story.append(Spacer(1, 4))
 
     head = ["Fecha", "Día", "Horario", "Entrada", "Salida", "Checadas", "Laborado", "Retardo",
@@ -150,14 +175,16 @@ def _employee_story(payload: dict, payload_hash: str, emp: dict, ack: Optional[P
     doc_hash = ack.documento_hash if ack else sha256_hex(canonical_json(employee_document(payload, payload_hash, emp)))
     folio = ack.folio if ack else "—"
     firma = Table([
-        ["", ""],
-        ["Firma de la persona trabajadora", "Nombre y firma de quien entrega (empresa)"],
-    ], colWidths=[85 * mm, 85 * mm], rowHeights=[16 * mm, 6 * mm])
+        ["", "", "", ""],
+        [Paragraph(f"Firma de la persona trabajadora<br/><b>{emp.get('nombre') or ''}</b>", ParagraphStyle("c", parent=small, alignment=1)), "", "Huella dactilar\n(índice derecho)", "Nombre y firma de quien entrega"],
+    ], colWidths=[68 * mm, 6 * mm, 32 * mm, 68 * mm], rowHeights=[30 * mm, 10 * mm])
     firma.setStyle(TableStyle([
         ("LINEABOVE", (0, 1), (0, 1), 0.6, colors.black),
-        ("LINEABOVE", (1, 1), (1, 1), 0.6, colors.black),
+        ("LINEABOVE", (3, 1), (3, 1), 0.6, colors.black),
+        ("BOX", (2, 0), (2, 0), 0.8, colors.black),
         ("FONTSIZE", (0, 0), (-1, -1), 7.5),
         ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("VALIGN", (0, 1), (-1, 1), "TOP"),
     ]))
     story.append(KeepTogether([
         Spacer(1, 4),
@@ -178,7 +205,7 @@ def _employee_story(payload: dict, payload_hash: str, emp: dict, ack: Optional[P
 
 
 def build_acuses_pdf(snapshot: PayrollPeriodSnapshot, pins: Optional[List[str]],
-                     acks: Dict[str, PayrollAcknowledgment], empresa: Optional[str]) -> bytes:
+                     acks: Dict[str, PayrollAcknowledgment], empresa, extras: Optional[Dict[str, dict]] = None) -> bytes:
     payload = json.loads(snapshot.payload)
     styles = getSampleStyleSheet()
     buf = io.BytesIO()
@@ -190,7 +217,8 @@ def build_acuses_pdf(snapshot: PayrollPeriodSnapshot, pins: Optional[List[str]],
     for i, emp in enumerate(emps):
         if i:
             story.append(PageBreak())
-        story.extend(_employee_story(payload, snapshot.payload_hash, emp, acks.get(emp["pin"]), empresa, styles))
+        story.extend(_employee_story(payload, snapshot.payload_hash, emp, acks.get(emp["pin"]), empresa, styles,
+                                     (extras or {}).get(emp["pin"])))
     if not story:
         story.append(Paragraph("Sin trabajadores en esta versión.", styles["Normal"]))
     doc.build(story)

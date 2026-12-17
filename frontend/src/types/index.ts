@@ -73,6 +73,7 @@ export interface BiometricUser {
   apellido_materno?: string;
   curp?: string;
   rfc?: string;
+  puesto?: string;
   nss_imss?: string;
   fecha_nacimiento?: string;
   fecha_alta?: string;
@@ -452,6 +453,7 @@ export interface PayrollEmployeeConsolidated {
   numero_trabajador?: string | null;
   employee_name: string;
   rfc?: string | null;
+  puesto?: string | null;
   curp?: string | null;
   nss_imss?: string | null;
   dias_trabajados: number;
@@ -673,6 +675,7 @@ export interface UserImportRow {
   salario_diario_cotizacion?: number;
   curp?: string;
   rfc?: string;
+  puesto?: string;
   nss_imss?: string;
   fecha_nacimiento?: string;
   card?: string;

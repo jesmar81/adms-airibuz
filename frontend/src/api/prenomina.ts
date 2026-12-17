@@ -80,6 +80,13 @@ export const listConcepts = () => apiClient<Concept[]>('/prenomina/conceptos');
 export const updateConcept = (codigo: string, p: Partial<Concept>) =>
   apiClient<Concept>(`/prenomina/conceptos/${codigo}`, { method: 'PUT', body: JSON.stringify(p) });
 
-export const getCompany = () => apiClient<{ empresa_nombre: string }>('/settings/empresa');
-export const putCompany = (empresa_nombre: string) =>
-  apiClient<{ empresa_nombre: string }>('/settings/empresa', { method: 'PUT', body: JSON.stringify({ empresa_nombre }) });
+export interface CompanyData {
+  empresa_nombre: string;
+  empresa_rfc: string;
+  empresa_registro_patronal: string;
+  centro_trabajo: string;
+  centro_domicilio: string;
+}
+export const getCompany = () => apiClient<CompanyData>('/settings/empresa');
+export const putCompany = (data: CompanyData) =>
+  apiClient<CompanyData>('/settings/empresa', { method: 'PUT', body: JSON.stringify(data) });
