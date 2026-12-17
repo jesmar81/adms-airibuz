@@ -4,8 +4,20 @@ import type {
   PayrollPeriodDetail,
 } from '@/types';
 
-export async function getPayrollPeriods(): Promise<PayrollPeriod[]> {
-  return await apiClient<PayrollPeriod[]>('/payroll-periods');
+/** Periodos de un año (por omisión el actual). */
+export async function getPayrollPeriods(anio?: number): Promise<PayrollPeriod[]> {
+  return await apiClient<PayrollPeriod[]>(`/payroll-periods${anio ? `?anio=${anio}` : ''}`);
+}
+
+export interface PeriodYear { anio: number; total: number; sin_cerrar: number }
+/** Años con periodos, para el selector (incluye siempre el año en curso). */
+export async function getPayrollPeriodYears(): Promise<PeriodYear[]> {
+  return await apiClient<PeriodYear[]>('/payroll-periods/anios');
+}
+
+/** Periodo que contiene la fecha (YYYY-MM-DD), de cualquier año; null si no existe. */
+export async function getPayrollPeriodForDate(fecha: string): Promise<PayrollPeriod | null> {
+  return await apiClient<PayrollPeriod | null>(`/payroll-periods/por-fecha?fecha=${fecha}`);
 }
 
 /** Crea el periodo semanal que contiene `fecha` (YYYY-MM-DD), alineado al día de inicio configurado. */

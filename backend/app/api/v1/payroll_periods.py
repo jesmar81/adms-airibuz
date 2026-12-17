@@ -7,9 +7,9 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_permission
@@ -128,13 +128,48 @@ async def create_weekly_period(
 
 @router.get("", response_model=List[PayrollPeriodResponse])
 async def list_payroll_periods(
+    anio: Optional[int] = Query(None, ge=2000, le=2100, description="Año de inicio del periodo; por omisión el año en curso"),
     db: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
 ):
-    """Lista todos los periodos de nómina registrados."""
-    stmt = select(PayrollPeriod).order_by(PayrollPeriod.fecha_inicio.desc())
-    res = await db.execute(stmt)
-    return res.scalars().all()
+    """Periodos de UN año (por omisión el actual). Usa el índice de fecha_inicio: no crece con los años."""
+    anio = anio or hoy_mx().year
+    stmt = (select(PayrollPeriod)
+            .where(PayrollPeriod.fecha_inicio >= date(anio, 1, 1), PayrollPeriod.fecha_inicio < date(anio + 1, 1, 1))
+            .order_by(PayrollPeriod.fecha_inicio.desc()))
+    return (await db.execute(stmt)).scalars().all()
+
+
+@router.get("/anios")
+async def list_payroll_period_years(
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Años que tienen periodos, con cuántos hay y cuántos siguen sin cerrar."""
+    anio = func.extract("year", PayrollPeriod.fecha_inicio)
+    rows = (await db.execute(
+        select(anio.label("anio"), func.count().label("total"),
+               func.count().filter(PayrollPeriod.status.in_(("abierto", "publicado"))).label("sin_cerrar"))
+        .group_by(anio).order_by(anio.desc())
+    )).all()
+    actual = hoy_mx().year
+    out = [{"anio": int(r.anio), "total": r.total, "sin_cerrar": r.sin_cerrar} for r in rows]
+    if not any(r["anio"] == actual for r in out):
+        out.insert(0, {"anio": actual, "total": 0, "sin_cerrar": 0})
+    return out
+
+
+@router.get("/por-fecha", response_model=Optional[PayrollPeriodResponse])
+async def payroll_period_for_date(
+    fecha: date = Query(..., description="Cualquier día; devuelve el periodo que lo contiene"),
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Ir directo a la semana de una fecha, de cualquier año."""
+    return (await db.execute(
+        select(PayrollPeriod).where(PayrollPeriod.fecha_inicio <= fecha, PayrollPeriod.fecha_fin >= fecha)
+        .order_by(PayrollPeriod.fecha_inicio.desc()).limit(1)
+    )).scalars().first()
 
 
 @router.get("/{period_id}", response_model=PayrollPeriodDetailResponse)

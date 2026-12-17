@@ -395,7 +395,8 @@ async def update_concept(codigo: str, payload: ConceptIn, db: AsyncSession = Dep
             "clave_externa": c.clave_externa, "activo": c.activo}
 
 
-EMPRESA_CAMPOS = ("empresa_nombre", "empresa_rfc", "empresa_registro_patronal", "centro_trabajo", "centro_domicilio")
+EMPRESA_CAMPOS = ("empresa_nombre", "empresa_rfc", "empresa_registro_patronal", "centro_trabajo", "centro_domicilio",
+                  "privacidad_responsable", "privacidad_correo", "privacidad_telefono")
 
 
 class CompanyIn(BaseModel):
@@ -405,6 +406,10 @@ class CompanyIn(BaseModel):
     empresa_registro_patronal: Optional[str] = Field(None, max_length=11)
     centro_trabajo: Optional[str] = Field(None, max_length=200)
     centro_domicilio: Optional[str] = Field(None, max_length=300)
+    # Aviso de privacidad (LFPDPPP art. 29): quién atiende las solicitudes de datos personales
+    privacidad_responsable: Optional[str] = Field(None, max_length=200)
+    privacidad_correo: Optional[str] = Field(None, max_length=200)
+    privacidad_telefono: Optional[str] = Field(None, max_length=50)
 
     @field_validator("empresa_rfc")
     @classmethod

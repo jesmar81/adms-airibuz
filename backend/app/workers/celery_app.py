@@ -49,5 +49,10 @@ celery_app.conf.update(
             "task": "integrity_retry_pending_seals_task",
             "schedule": crontab(minute=45),
         },
+        # Pide a cada reloj las checadas de antier y ayer: si alguna no llegó, se recupera sola.
+        "attlog-daily-recovery": {
+            "task": "recover_recent_attlogs",
+            "schedule": crontab(hour=1, minute=10),
+        },
     },
 )

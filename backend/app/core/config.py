@@ -5,6 +5,10 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+_DEFAULT_SECRET = "09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7"
+_DEFAULT_AES = "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"
+
+
 class Settings(BaseSettings):
     ENVIRONMENT: str = Field(default="development", description="Entorno de ejecución")
     DEBUG: bool = Field(default=True, description="Modo depuración")
@@ -57,6 +61,12 @@ class Settings(BaseSettings):
         description="Clave simétrica de 32 bytes (64 caracteres hex) para cifrar TMP",
     )
 
+    # Doble verificación (Google Authenticator / TOTP)
+    MFA_OBLIGATORIO_ADMIN: bool = Field(default=True, description="Administradores deben activar la doble verificación")
+    MFA_EMISOR: str = Field(default="ADMS Airibuz", description="Nombre que muestra la app autenticadora")
+    LOGIN_MAX_FALLIDOS: int = Field(default=5, description="Intentos fallidos antes de bloquear la cuenta")
+    LOGIN_BLOQUEO_MINUTOS: int = Field(default=15, description="Minutos de bloqueo tras los intentos fallidos")
+
     # Usuario Administrador Inicial
     INITIAL_ADMIN_EMAIL: str = Field(default="admin@empresa.com", description="Email del admin inicial")
     INITIAL_ADMIN_PASSWORD: str = Field(default="PasswordSeguro123!", description="Password del admin inicial")
@@ -76,6 +86,39 @@ class Settings(BaseSettings):
     INTEGRITY_SEAL_HOUR: int = Field(default=0, description="Hora local (0-23) del sello diario de la bitácora")
     INTEGRITY_SEAL_MINUTE: int = Field(default=20, description="Minuto del sello diario de la bitácora")
 
+    # Avisos operativos (reloj desconectado, respaldo, envío a nómina)
+    ALERTA_RELOJ_MINUTOS: int = Field(default=15, description="Minutos sin reportarse para avisar que un reloj se desconectó")
+    ALERTA_RESPALDO_HORAS: int = Field(default=26, description="Horas sin respaldo correcto para avisar")
+    RESPALDOS_DIR: str = Field(default="/backups", description="Carpeta donde el servicio de respaldo deja ultimo_respaldo.json")
+    # Correo opcional para los avisos; si SMTP_HOST está vacío solo se avisa en pantalla.
+    SMTP_HOST: str = Field(default="")
+    SMTP_PORT: int = Field(default=587)
+    SMTP_USER: str = Field(default="")
+    SMTP_PASSWORD: str = Field(default="")
+    SMTP_FROM: str = Field(default="")
+    SMTP_TLS: bool = Field(default=True, description="STARTTLS (puerto 587); para SSL directo usa el puerto 465")
+    ALERTAS_EMAIL: str = Field(default="", description="Correos que reciben los avisos, separados por coma")
+    CORS_ORIGINS: str = Field(default="*", description="Orígenes permitidos separados por coma; vacío = solo el mismo sitio")
+
+    @property
+    def es_produccion(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() in ("production", "produccion", "producción")
+
+    def problemas_produccion(self) -> list:
+        """Configuraciones inseguras que impiden arrancar en producción."""
+        p = []
+        if self.DEBUG:
+            p.append("DEBUG=true (escribe datos personales y SQL en los logs)")
+        if self.SECRET_KEY == _DEFAULT_SECRET or len(self.SECRET_KEY) < 32:
+            p.append("SECRET_KEY es la de ejemplo o muy corta")
+        if self.AES_SECRET_KEY == _DEFAULT_AES:
+            p.append("AES_SECRET_KEY es la de ejemplo")
+        if "adms_app" not in self.DATABASE_URL:
+            p.append("DATABASE_URL no usa el rol sin privilegios adms_app")
+        if self.CORS_ORIGINS.strip() == "*":
+            p.append("CORS_ORIGINS='*' (debe ser vacío o el dominio)")
+        return p
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -85,3 +128,6 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+if settings.es_produccion and settings.problemas_produccion():
+    raise RuntimeError("Configuración insegura para producción: " + "; ".join(settings.problemas_produccion()))

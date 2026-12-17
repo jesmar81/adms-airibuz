@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from typing import AsyncGenerator, Callable, List, Optional
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +32,12 @@ async def _bind_actor_safe(db, profile) -> None:
         pass
 
 
+# Rutas que un administrador sin doble verificación configurada sí puede usar (para configurarla).
+RUTAS_SIN_MFA = ("/api/v1/auth/",)
+
+
 async def get_current_user(
+    request: Request,
     token: Optional[str] = Depends(oauth2_scheme),
     x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
     db: AsyncSession = Depends(get_db),
@@ -125,6 +130,16 @@ async def get_current_user(
             detail="La cuenta de usuario se encuentra suspendida o inactiva",
         )
 
+    from app.services import mfa as _mfa
+
+    # Sesión abierta antes de activar la doble verificación: ya no vale.
+    if user.mfa_activo and not payload.get("mfa"):
+        raise credentials_exception
+    # Administrador que todavía no configura la doble verificación: solo puede ir a configurarla.
+    pendiente = _mfa.pendiente_configurar(user)
+    if pendiente and not request.url.path.startswith(RUTAS_SIN_MFA):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="mfa_configuracion_requerida")
+
     effective = get_effective_permissions(user.role, user.permissions, user.is_superadmin)
 
     _profile = UserProfile(
@@ -137,19 +152,22 @@ async def get_current_user(
         can_view_sensitive=user.can_view_sensitive,
         permissions=effective,
         last_login_at=user.last_login_at,
+        mfa_activo=user.mfa_activo,
+        mfa_pendiente=pendiente,
     )
     await _bind_actor_safe(db, _profile)
     return _profile
 
 
 async def get_optional_current_user(
+    request: Request,
     token: Optional[str] = Depends(oauth2_scheme),
     x_api_key: Optional[str] = Header(None, alias="X-API-Key"),
     db: AsyncSession = Depends(get_db),
 ) -> Optional[UserProfile]:
     """Retorna el usuario si las credenciales son válidas, o None sin lanzar excepción 401."""
     try:
-        return await get_current_user(token=token, x_api_key=x_api_key, db=db)
+        return await get_current_user(request=request, token=token, x_api_key=x_api_key, db=db)
     except HTTPException:
         return None
 

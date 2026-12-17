@@ -15,9 +15,12 @@ import { CompliancePage } from '@/pages/CompliancePage';
 import { useLiveAttendance } from '@/hooks/useLiveAttendance';
 import { getDevices } from '@/api/devices';
 import { ErrorBoundary } from '@/components/common/ErrorBoundary';
+import { MfaRequiredPage } from '@/components/security/MfaSetup';
 
 const AppContent: React.FC = () => {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated: sesionAbierta, user } = useAuth();
+  const mfaPendiente = !!user?.mfa_pendiente;
+  const isAuthenticated = sesionAbierta && !mfaPendiente;
   const [currentPage, setCurrentPage] = useState<NavPage>('dashboard');
   const [activeDevicesCount, setActiveDevicesCount] = useState<number>(1);
 
@@ -45,6 +48,9 @@ const AppContent: React.FC = () => {
     reconnect,
   } = useLiveAttendance(100, isAuthenticated);
 
+  if (sesionAbierta && mfaPendiente) {
+    return <MfaRequiredPage />;
+  }
   if (!isAuthenticated) {
     return <LoginPage />;
   }

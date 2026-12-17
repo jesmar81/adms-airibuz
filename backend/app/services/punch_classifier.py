@@ -11,7 +11,7 @@ por la hora, con estas reglas (en este orden):
    checadas cercanas a la comida, la primera es la entrada y la segunda la salida a comer.
 3. Las demás se asignan, en orden, al evento programado más cercano (salida/regreso de cada pausa
    y salida), eligiendo la combinación de menor diferencia total. Una salida y regreso de la misma
-   pausa con menos de MIN_PAUSA_MINUTOS entre sí no se aceptan como pausa (son checadas cercanas).
+   pausa con menos de min_pausa() entre sí (un tercio de la pausa, de 3 a 15 min) no se aceptan como pausa.
 4. No checar NINGUNA de las dos de una pausa no es falta (se asume la pausa programada). Checar
    solo una de las dos sí queda como faltante.
 5. Una checada que no encaja en nada (p. ej. repetida) se ignora y se informa.
@@ -31,7 +31,14 @@ SALIDA_COMIDA, REGRESO_COMIDA = 2, 3
 SALIDA_DESCANSO, REGRESO_DESCANSO = 6, 7
 TIPOS_PAUSA = {"comida": (SALIDA_COMIDA, REGRESO_COMIDA), "descanso": (SALIDA_DESCANSO, REGRESO_DESCANSO)}
 
-MIN_PAUSA_MINUTOS = 15    # salida y regreso de una pausa más cercanos que esto son "checadas cercanas"
+MIN_PAUSA_MINUTOS = 15    # tope del mínimo para aceptar una pausa (pausas de 45 min o más)
+MIN_PAUSA_PISO = 3        # nunca menos de esto: dos checadas en <3 min son un doble toque, no una pausa
+
+
+def min_pausa(programados: int) -> int:
+    """Mínimo entre salida y regreso para aceptarlos como pausa: un tercio de lo programado, entre 3 y 15 min.
+    Un descanso de 15 min acepta regresar a los 5; una comida de 60, a los 15."""
+    return max(MIN_PAUSA_PISO, min(MIN_PAUSA_MINUTOS, programados // 3))
 COSTO_IGNORAR = 120       # preferir asignar; ignorar solo si no encaja
 COSTO_FALTA_SALIDA = 240
 COSTO_PAUSA_INCOMPLETA = 30
@@ -192,7 +199,9 @@ def _costo(asign: Dict[int, int], resto, eventos: List[Evento], n: int, ahora) -
         d = por_pausa.get(k, {})
         if "salida" in d and "regreso" in d:
             dur = _min(resto[d["regreso"]].punch_time) - _min(resto[d["salida"]].punch_time)
-            if dur < MIN_PAUSA_MINUTOS:
+            ev = [e for e in eventos if e.pausa == k]
+            programados = _min(max(e.hora for e in ev)) - _min(min(e.hora for e in ev))
+            if dur < min_pausa(programados):
                 return None  # dos checadas cercanas no son una pausa
         elif len(d) == 1:
             falta = next(e for e in eventos if e.pausa == k and not e.clave.endswith(":" + next(iter(d))))

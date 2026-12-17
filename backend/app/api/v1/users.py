@@ -5,7 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status, File, UploadFile
-from sqlalchemy import func, select
+from sqlalchemy import delete as sa_delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -490,6 +490,11 @@ async def enroll_fingerprint(
     device = await db.get(Device, payload.device_id)
     if device is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reloj no encontrado.")
+    from app.services import privacy
+    try:
+        await privacy.exigir_biometrico(db, pin)    # LFPDPPP art. 8: consentimiento expreso y por escrito
+    except privacy.PrivacyError as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=e.mensaje)
     busy = await active_enroll_on_device(db, device.id)
     if busy is not None:
         raise HTTPException(
@@ -559,6 +564,8 @@ async def delete_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Usuario no encontrado")
 
     user.is_active = False
+    # La huella se borra al terminar la relación (aviso de privacidad, sección VI); las checadas se conservan.
+    await db.execute(sa_delete(Fingerprint).where(Fingerprint.biometric_user_id == user.id))
 
     cmd = DeviceCommand(
         id=uuid.uuid4(),

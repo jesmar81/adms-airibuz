@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Fingerprint, Lock, Mail, ShieldCheck, ArrowRight, Loader2 } from 'lucide-react';
+import { Fingerprint, Lock, Mail, ShieldCheck, ArrowRight, Loader2, Smartphone } from 'lucide-react';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,6 +11,8 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const [pideCodigo, setPideCodigo] = useState(false);
+  const [codigo, setCodigo] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -18,9 +20,12 @@ export const LoginPage: React.FC = () => {
     setIsLoading(true);
 
     try {
-      const res = await login(username, password);
-      if (!res.success) {
+      const res = await login(username, password, pideCodigo ? codigo : undefined);
+      if (res.mfa) {
+        setPideCodigo(true);
+      } else if (!res.success) {
         setError(res.error || 'Credenciales inválidas o servidor no disponible.');
+        if (pideCodigo) setCodigo('');
       }
     } catch (err: any) {
       setError(err?.message || 'Error al iniciar sesión.');
@@ -68,6 +73,7 @@ export const LoginPage: React.FC = () => {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-3.5">
+              {!pideCodigo && (<>
               <div>
                 <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1 block">
                   Usuario o Correo
@@ -95,6 +101,34 @@ export const LoginPage: React.FC = () => {
                   required
                 />
               </div>
+              </>)}
+
+              {pideCodigo && (
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1 block">
+                    Código de verificación
+                  </label>
+                  <Input
+                    autoFocus
+                    inputMode="text"
+                    autoComplete="one-time-code"
+                    placeholder="123456"
+                    icon={<Smartphone className="h-4 w-4" />}
+                    value={codigo}
+                    onChange={e => setCodigo(e.target.value)}
+                    maxLength={11}
+                    required
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Abre Google Authenticator y escribe el código de 6 dígitos de <b>{username}</b>. Si perdiste el celular,
+                    usa uno de tus códigos de recuperación.
+                  </p>
+                  <button type="button" className="text-[11px] text-primary hover:underline"
+                    onClick={() => { setPideCodigo(false); setCodigo(''); setError(''); }}>
+                    ← Usar otra cuenta
+                  </button>
+                </div>
+              )}
 
               <Button
                 type="submit"
@@ -108,7 +142,7 @@ export const LoginPage: React.FC = () => {
                   </>
                 ) : (
                   <>
-                    Entrar al Sistema
+                    {pideCodigo ? 'Verificar' : 'Entrar al Sistema'}
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </>
                 )}

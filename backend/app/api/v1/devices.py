@@ -1,9 +1,10 @@
 import ipaddress
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from pydantic import BaseModel
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_permission
@@ -214,3 +215,65 @@ async def unblock_device(
     Saca un reloj de la LISTA NEGRA y lo reincorpora como terminal autorizada.
     """
     return await authorize_device(device_id=device_id, db=db, current_user=current_user)
+
+
+# --------------------------------------------------------------- recuperar checadas de la memoria del reloj
+class RecoverRequest(BaseModel):
+    desde: date
+    hasta: date
+
+
+@router.post("/{device_id}/recuperar-checadas", status_code=status.HTTP_202_ACCEPTED)
+async def recover_punches(
+    device_id: uuid.UUID,
+    payload: RecoverRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("devices", "update")),
+):
+    """Pide al reloj que vuelva a subir las checadas del rango. Las repetidas se descartan solas."""
+    from app.core.hoy import hoy_mx
+    from app.services import attlog_recovery as rec
+
+    device = await db.get(Device, device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Reloj no encontrado")
+    if device.authorization_status != "authorized":
+        raise HTTPException(status_code=409, detail="El reloj no está autorizado.")
+    if payload.hasta < payload.desde:
+        raise HTTPException(status_code=422, detail="La fecha final es anterior a la inicial.")
+    if payload.hasta > hoy_mx():
+        raise HTTPException(status_code=422, detail="No se pueden pedir checadas de días que no han pasado.")
+    if (payload.hasta - payload.desde).days + 1 > rec.MAX_DIAS:
+        raise HTTPException(status_code=422, detail=f"Máximo {rec.MAX_DIAS} días por solicitud.")
+    pedido = datetime.now(timezone.utc)
+    ordenes = rec.encolar(db, device.id, payload.desde, payload.hasta)
+    await db.commit()
+    return {"ok": True, "ordenes": ordenes, "pedido_at": pedido.isoformat(),
+            "mensaje": "Solicitud enviada; el reloj sube las checadas en su siguiente conexión (segundos a minutos)."}
+
+
+@router.get("/{device_id}/recuperar-checadas/estado")
+async def recover_punches_status(
+    device_id: uuid.UUID,
+    desde: date = Query(...),
+    hasta: date = Query(...),
+    pedido_at: datetime = Query(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: UserProfile = Depends(require_permission("devices", "read")),
+):
+    """Cuántas órdenes de consulta ya contestó el reloj y cuántas checadas nuevas llegaron del rango."""
+    from app.core.hoy import MX
+    from app.models.attendance import AttendanceLog
+
+    ini = datetime.combine(desde, datetime.min.time(), tzinfo=MX)
+    fin = datetime.combine(hasta + timedelta(days=1), datetime.min.time(), tzinfo=MX)
+    cmds = (await db.execute(select(DeviceCommand.state).where(
+        DeviceCommand.device_id == device_id, DeviceCommand.cmd_text.like("DATA QUERY ATTLOG %"),
+        DeviceCommand.created_at >= pedido_at - timedelta(seconds=5)))).scalars().all()
+    rango = [AttendanceLog.device_id == device_id, AttendanceLog.punch_time >= ini, AttendanceLog.punch_time < fin]
+    total = (await db.execute(select(func.count()).select_from(AttendanceLog).where(*rango))).scalar_one()
+    nuevas = (await db.execute(select(func.count()).select_from(AttendanceLog).where(
+        *rango, AttendanceLog.created_at >= pedido_at))).scalar_one()
+    return {"ordenes": len(cmds), "contestadas": sum(1 for c in cmds if c == CommandState.CONFIRMED),
+            "checadas_en_rango": total, "nuevas": nuevas}
+

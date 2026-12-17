@@ -2,6 +2,7 @@ import { Cpu, Fingerprint, Users, Database, Globe, Wifi, Terminal, CheckCircle2,
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DeviceStatusBadge } from './DeviceStatusBadge';
+import { RecoverPunchesButton } from './RecoverPunchesButton';
 import { formatTime, formatDateTime } from '@/lib/utils';
 import { PermissionGate } from '@/components/common/PermissionGate';
 import type { Device } from '@/types';
@@ -205,6 +206,11 @@ export const DeviceHardwareCard: React.FC<DeviceHardwareCardProps> = ({
             )}
           </div>
         </div>
+        {!isPending && !isBlocked && (
+          <PermissionGate section="devices" action="update">
+            <div className="flex justify-end"><RecoverPunchesButton device={device} /></div>
+          </PermissionGate>
+        )}
       </CardContent>
     </Card>
   );

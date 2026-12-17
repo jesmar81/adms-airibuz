@@ -16,11 +16,12 @@ from datetime import date
 from typing import List, Literal, Optional
 
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.command import CommandState, DeviceCommand
 from app.models.device import Device
+from app.models.fingerprint import Fingerprint
 from app.models.user import BiometricUser
 from app.services import worker_import as wi
 from app.services.enrollment import userinfo_command
@@ -99,6 +100,9 @@ async def _baja(db: AsyncSession, e: EmpleadoFrappe, rows: List[BiometricUser], 
             _cmd(db, r.device_id, f"DATA DELETE USERINFO PIN={r.pin}")
             _cmd(db, r.device_id, f"DATA DELETE USERPIC PIN={r.pin}")
         r.is_active = False
+    # La huella se borra al terminar la relación (aviso de privacidad); las checadas se conservan.
+    await db.execute(delete(Fingerprint).where(Fingerprint.biometric_user_id.in_([r.id for r in rows])))
+    for r in rows:
         r.fecha_baja = e.fecha_baja or r.fecha_baja or hoy
         r.frappe_employee_id = e.empleado_id
     return _resultado("baja", e, rows, ["Se quitó de los relojes; su histórico se conserva."])

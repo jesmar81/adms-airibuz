@@ -11,6 +11,23 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["WebSockets"])
 
 
+async def _sesion_valida(payload: dict) -> bool:
+    """Mismas reglas que get_current_user: cuenta activa y doble verificación cumplida."""
+    from sqlalchemy import select
+
+    from app.core.database import AsyncSessionLocal
+    from app.models.user_profile import UserProfileModel
+    from app.services import mfa
+
+    async with AsyncSessionLocal() as db:
+        user = (await db.execute(select(UserProfileModel).where(UserProfileModel.username == payload["sub"]))).scalar_one_or_none()
+    if not user or not user.is_active:
+        return False
+    if user.mfa_activo and not payload.get("mfa"):
+        return False
+    return not mfa.pendiente_configurar(user)
+
+
 @router.websocket("/ws/attendances")
 @router.websocket("/api/v1/ws/attendances")
 async def websocket_attendance_endpoint(
@@ -25,7 +42,7 @@ async def websocket_attendance_endpoint(
 
     # Las checadas en vivo (nombres, PIN y horas) solo se envían a una sesión válida y vigente.
     payload = decode_access_token(token) if token else None
-    if not payload or not payload.get("sub"):
+    if not payload or not payload.get("sub") or not await _sesion_valida(payload):
         logger.warning("Conexión WebSocket rechazada: sin sesión válida.")
         await websocket.close(code=1008)
         return
